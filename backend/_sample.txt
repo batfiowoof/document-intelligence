@@ -1,0 +1,20 @@
+Acme Corporation — Internal Handbook (Sample)
+
+Section 1: Company Facts
+Acme Corporation was founded in 1998 in Sofia, Bulgaria. The company builds
+industrial robotics and employs roughly 420 people across three offices.
+
+Section 2: Remote Work Policy
+Employees may work remotely up to three days per week. Anyone working remotely
+must be reachable on Slack between 10:00 and 16:00 local time. Fully remote
+arrangements require written approval from a department head.
+
+Section 3: Expense Reimbursement
+Travel expenses are reimbursed within 14 business days of submitting a report.
+The per-diem allowance for international travel is 75 euros per day. Receipts
+are mandatory for any expense above 20 euros.
+
+Section 4: Security
+All laptops must use full-disk encryption. Passwords are rotated every 90 days.
+Reporting a security incident is done through the #security channel and must
+happen within one hour of discovery.

@@ -1,0 +1,34 @@
+# Python
+backend/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local secrets / env (commit the .example files instead)
+.env
+.env.*
+!.env.example
+
+# Backend local file storage (uploaded documents)
+backend/_storage/
+
+# Node / Next.js (frontend also has its own .gitignore)
+node_modules/
+.next/
+out/
+
+# Logs and dev artifacts
+*.log
+
+# Test / tooling artifacts
+.playwright-mcp/
+citation-highlight.png
+
+# Local editor / agent state
+.claude/
+.DS_Store
+
+# Supabase CLI local state (keep config.toml + migrations)
+supabase/.branches/
+supabase/.temp/
