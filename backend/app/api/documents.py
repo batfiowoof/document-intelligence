@@ -3,14 +3,19 @@ from __future__ import annotations
 import os
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from arq import ArqRedis
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from app.core.auth import get_org_id
 from app.core.config import settings
 from app.db import queries
-from app.ingestion.pipeline import ingest_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+def get_arq(request: Request) -> ArqRedis:
+    """The ARQ pool created in the app lifespan (see app/main.py)."""
+    return request.app.state.arq
 
 
 @router.get("")
@@ -28,10 +33,10 @@ async def get_document(document_id: str, org_id: str = Depends(get_org_id)):
 
 @router.post("")
 async def upload_document(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     collection_id: str | None = Form(default=None),
     org_id: str = Depends(get_org_id),
+    arq: ArqRedis = Depends(get_arq),
 ):
     data = await file.read()
     if not data:
@@ -51,11 +56,13 @@ async def upload_document(
         mime=file.content_type or "application/octet-stream",
     )
 
-    background_tasks.add_task(
-        ingest_document,
+    # Enqueue ingestion onto the ARQ worker. The worker reads the file back from
+    # storage_path, so we pass the path rather than the bytes.
+    await arq.enqueue_job(
+        "ingest",
         org_id,
         str(doc["id"]),
-        data,
+        storage_path,
         file.content_type or "",
         file.filename or "document",
     )

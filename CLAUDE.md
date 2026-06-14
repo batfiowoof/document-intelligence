@@ -11,12 +11,13 @@ RAG over a pgvector store, multi-tenant, async end-to-end. Runs fully locally
 frontend/  Next.js (App Router) + Tailwind — upload UI, SSE chat, doc viewer w/ highlight
 backend/   FastAPI (async) — ingestion pipeline, retrieval, SSE query endpoint
 supabase/  Postgres + pgvector migrations (Auth/Storage in Phase 2)
-worker/    ARQ worker (Phase 2 — ingestion currently runs via BackgroundTasks)
+backend/app/worker.py   ARQ ingestion worker (Redis-backed; replaced BackgroundTasks)
 ```
 
 Data flow:
-`upload → store + documents row (pending) → BackgroundTasks ingest → parse →
-chunk (char offsets + page) → embed (bge-m3) → chunks rows → status=ready`
+`upload → store + documents row (pending) → enqueue ARQ ingest job (Redis) →
+worker: parse → chunk (char offsets + page) → embed (bge-m3) → chunks rows →
+status=ready`
 `query → embed question → pgvector top-k (org-scoped) → numbered context →
 qwen2.5 streams prose with [n] markers → SSE → frontend resolves [n] to stored
 chunk metadata → highlight`
@@ -101,16 +102,24 @@ Prerequisites: Docker Desktop running, Ollama running (`ollama serve`) with
 npx supabase start          # first run pulls Docker images
 npx supabase db reset       # applies supabase/migrations/*.sql (seeds Dev Org)
 
-# 2. Backend API  (http://localhost:8000, docs at /docs)
+# 2. Redis (backs the ARQ ingestion queue)
+docker run -d --name docintel-redis -p 6379:6379 redis:7-alpine
+
+# 3. Backend API  (http://localhost:8000, docs at /docs)
 backend\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --app-dir backend
 
-# 3. Frontend  (http://localhost:3000)
+# 4. Ingestion worker  (must be running for uploads to be processed)
+cd backend; .venv\Scripts\python.exe -m arq app.worker.WorkerSettings
+
+# 5. Frontend  (http://localhost:3000)
 cd frontend; npm run dev
 ```
 
 Config: copy `backend/.env.example` to `backend/.env`. The default
-`DATABASE_URL` matches local Supabase (port 54322). `DEV_ORG_ID` matches the
-seeded org so Phase 1 runs without auth.
+`DATABASE_URL` matches local Supabase (port 54322) and `REDIS_URL` matches the
+Redis container above. `DEV_ORG_ID` matches the seeded org so Phase 1 runs
+without auth. Uploads are ingested by the **worker**, not the API — if no worker
+is running, documents stay `pending`.
 
 ## Running with Docker
 
@@ -120,7 +129,7 @@ containers. There are per-service Dockerfiles in `backend/` and `frontend/`.
 ```powershell
 # Host Ollama must be running with bge-m3 + qwen2.5:3b pulled (uses your GPU).
 ollama serve
-docker compose up --build      # db + backend(:8000) + frontend(:3000)
+docker compose up --build      # db + redis + backend(:8000) + worker + frontend(:3000)
 ```
 
 - **db** — `pgvector/pgvector:pg16`. `supabase/migrations/*.sql` is mounted into
@@ -128,8 +137,14 @@ docker compose up --build      # db + backend(:8000) + frontend(:3000)
   on first run (empty volume only). The plain migration is Supabase-CLI-free; the
   full Supabase stack (Auth/Storage) is still a Phase 2 concern. Host port 54322
   matches the default `DATABASE_URL`, so host-run tooling hits the same DB.
+- **redis** — `redis:7-alpine` on `:6379`, backs the ARQ ingestion queue. Exposed
+  to the host so a host-run API/worker can share it.
 - **backend** — `python:3.11-slim`, uvicorn on `:8000`; reaches the DB at
-  `db:5432`. Uploads persist in the `backend-storage` volume (`/app/_storage`).
+  `db:5432` and Redis at `redis:6379`. Enqueues ingestion jobs (no in-process
+  ingestion). Uploads persist in the `backend-storage` volume (`/app/_storage`).
+- **worker** — reuses the **backend** image (`command: arq app.worker.WorkerSettings`),
+  shares the `backend-storage` volume so it reads uploaded files from disk, and
+  runs the parse→chunk→embed→store pipeline off the Redis queue.
 - **frontend** — multi-stage Next.js **standalone** image (`output: "standalone"`
   in `next.config.ts`). `NEXT_PUBLIC_API_URL` is a **build arg** baked into the
   client bundle — it must be the browser-facing URL (`http://localhost:8000`),
@@ -143,17 +158,18 @@ Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
 
 ## Phase 1 (current) vs Phase 2
 
-- **Phase 1 (built):** local-disk file storage, ingestion via FastAPI
-  `BackgroundTasks`, dev-org fallback auth, char-range highlighting over
-  extracted text. No RLS, no reranker.
-- **Phase 2 (planned):** ARQ + Redis (Upstash) worker, Supabase Storage + Auth,
-  Postgres RLS policies + JWT→org wiring, Cohere reranker, PDF coordinate
-  (bbox) highlighting over the rendered PDF.
+- **Phase 1 (built):** local-disk file storage, dev-org fallback auth, char-range
+  highlighting over extracted text. No RLS, no reranker.
+- **Phase 2 (in progress):** ARQ + Redis ingestion worker (**done**, local —
+  `backend/app/worker.py`); still planned: Supabase Storage + Auth, Postgres RLS
+  policies + JWT→org wiring, Cohere reranker, PDF coordinate (bbox) highlighting
+  over the rendered PDF, and prod Redis (Upstash).
 
 ## Key files
 
 - `backend/app/core/ollama.py` — Ollama embed + streaming chat client
 - `backend/app/ingestion/{parser,chunker,pipeline}.py` — parse→chunk→embed
+- `backend/app/worker.py` — ARQ `WorkerSettings` + `ingest` task (Redis queue)
 - `backend/app/rag/{retrieval,prompt}.py` — top-k search + cited-answer prompt
 - `backend/app/api/query.py` — SSE streaming endpoint
 - `backend/app/db/queries.py` — org-scoped data access (incl. vector search)

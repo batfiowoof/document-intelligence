@@ -7,15 +7,19 @@ Supabase Postgres). This file tracks what was intentionally deferred.
 
 ## Phase 2 — "real product" hardening
 
-### 1. Separate ingestion worker (ARQ + Redis)
-Currently ingestion runs via FastAPI `BackgroundTasks` in-process. Move it to a
-standalone **ARQ** worker backed by Redis (Upstash in prod).
-- Add `worker/` with an ARQ `WorkerSettings` and an `ingest` task that wraps the
-  existing `app.ingestion.pipeline.ingest_document` (signature already matches —
-  the swap is mechanical).
-- Upload endpoint enqueues a job instead of calling `background_tasks.add_task`.
+### 1. Separate ingestion worker (ARQ + Redis) — ✅ done (local)
+Ingestion no longer runs via FastAPI `BackgroundTasks`; it runs in a standalone
+**ARQ** worker backed by Redis.
+- `backend/app/worker.py` defines `WorkerSettings` + an `ingest` task that reads
+  the uploaded file from `storage_path` and calls the unchanged
+  `app.ingestion.pipeline.ingest_document`. Run: `arq app.worker.WorkerSettings`.
+- The upload endpoint (`app/api/documents.py`) enqueues a job (`arq.enqueue_job`)
+  using an ARQ pool created in the app lifespan; the job carries `storage_path`,
+  not the file bytes.
 - Frontend status polling is unchanged.
-- Config: `REDIS_URL`. Local dev: a Redis container or Upstash.
+- Config: `REDIS_URL` (added to `config.py` / `.env.example`). Local dev: a Redis
+  container (`docker compose` adds `redis` + `worker` services). Prod (Upstash)
+  is still pending.
 
 ### 2. Row-Level Security (multi-tenant isolation)
 `org_id` columns already exist on every table. Add the enforcement layer:

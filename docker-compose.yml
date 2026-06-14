@@ -2,13 +2,33 @@
 #
 #   docker compose up --build
 #       db        Postgres + pgvector (auto-applies supabase/migrations on first run)
+#       redis     Redis backing the ARQ ingestion queue
 #       backend   FastAPI API on http://localhost:8000
+#       worker    ARQ ingestion worker (parse → chunk → embed → store)
 #       frontend  Next.js app on http://localhost:3000
 #
 # Ollama is NOT containerized by default — the backend talks to Ollama running on
 # the host (so it can use your GPU). Run `ollama serve` on the host with bge-m3 +
 # qwen2.5:3b pulled. To run Ollama in a container instead, see the `ollama`
 # service at the bottom and the note in CLAUDE.md.
+
+# Shared env for the backend API and the worker — they run the same image/config
+# and both reach the DB, Ollama and Redis by compose service name.
+x-backend-env: &backend-env
+  # Inside the compose network the DB is reached by service name + 5432.
+  DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+  # Default: host Ollama. When using the containerized `ollama` service below,
+  # override to http://ollama:11434 (e.g. in a root .env file).
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
+  EMBED_DIM: ${EMBED_DIM:-1024}
+  LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+  LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
+  DEV_ORG_ID: ${DEV_ORG_ID:-00000000-0000-0000-0000-000000000001}
+  SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+  TOP_K: ${TOP_K:-6}
+  STORAGE_DIR: /app/_storage
+  REDIS_URL: redis://redis:6379
 
 services:
   db:
@@ -31,22 +51,23 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      # Exposed so host-run tooling (a locally-run worker/API) can reach it too.
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     build: ./backend
-    environment:
-      # Inside the compose network the DB is reached by service name + 5432.
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
-      # Default: host Ollama. When using the containerized `ollama` service below,
-      # override to http://ollama:11434 (e.g. in a root .env file).
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
-      EMBED_DIM: ${EMBED_DIM:-1024}
-      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
-      LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
-      DEV_ORG_ID: ${DEV_ORG_ID:-00000000-0000-0000-0000-000000000001}
-      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
-      TOP_K: ${TOP_K:-6}
-      STORAGE_DIR: /app/_storage
+    # Shared tag so the worker reuses this image instead of building twice.
+    image: document-intelligence-backend
+    environment: *backend-env
     ports:
       - "8000:8000"
     volumes:
@@ -56,6 +77,25 @@ services:
       - "host.docker.internal:host-gateway"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    image: document-intelligence-backend
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment: *backend-env
+    volumes:
+      # Same volume as the backend — the worker reads uploaded files from disk.
+      - backend-storage:/app/_storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
 

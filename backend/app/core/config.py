@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Storage
     storage_dir: str = "./_storage"
 
+    # Queue (Phase 2 worker) — Redis backing the ARQ ingestion worker.
+    redis_url: str = "redis://localhost:6379"
+
 
 @lru_cache
 def get_settings() -> Settings:

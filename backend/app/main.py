@@ -2,17 +2,22 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+from arq import create_pool
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import collections, documents, query
 from app.db.database import close_pool, get_pool
+from app.worker import redis_settings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await get_pool()
+    # ARQ pool for enqueuing ingestion jobs onto the worker.
+    app.state.arq = await create_pool(redis_settings())
     yield
+    await app.state.arq.close()
     await close_pool()
 
 
