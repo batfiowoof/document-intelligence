@@ -1,26 +1,122 @@
 @import "tailwindcss";
 
+/* Class-based dark mode (toggled by the no-FOUC script in layout.tsx).
+   Overrides Tailwind v4's default prefers-color-scheme behavior. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ----- Semantic design tokens (minimal professional: neutral + indigo) ----- */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8fafc; /* app canvas */
+  --surface: #ffffff; /* panels, cards, bubbles */
+  --surface-muted: #f1f5f9; /* hover / subtle fills */
+  --border: #e2e8f0;
+  --foreground: #0f172a;
+  --muted-foreground: #64748b;
+
+  --accent: #4f46e5; /* indigo-600 */
+  --accent-hover: #4338ca; /* indigo-700 */
+  --accent-foreground: #ffffff;
+
+  --citation: #e0e7ff; /* chip bg */
+  --citation-foreground: #4338ca; /* chip text */
+  --highlight: #fde68a; /* source highlight bg */
+  --highlight-foreground: #0f172a;
+
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
 }
 
+.dark {
+  --background: #0b0e14;
+  --surface: #111827;
+  --surface-muted: #1a2233;
+  --border: #1f2937;
+  --foreground: #e5e7eb;
+  --muted-foreground: #94a3b8;
+
+  --accent: #6366f1; /* indigo-500 */
+  --accent-hover: #818cf8; /* indigo-400 */
+  --accent-foreground: #0b0e14;
+
+  --citation: rgba(99, 102, 241, 0.18);
+  --citation-foreground: #a5b4fc;
+  --highlight: rgba(251, 191, 36, 0.85);
+  --highlight-foreground: #0b0e14;
+
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #f87171;
+}
+
+/* Map tokens into Tailwind's color/font system so utilities like
+   bg-surface, text-muted-foreground, border-border resolve to the vars.
+   `inline` keeps the var reference live so it flips with .dark. */
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
   --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-citation: var(--citation);
+  --color-citation-foreground: var(--citation-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  --animate-caret: caret 1s steps(1) infinite;
+  --animate-highlight-pulse: highlight-pulse 1.2s ease-out 1;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@keyframes caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes highlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent);
+  }
+  40% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }

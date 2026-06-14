@@ -1,48 +1,101 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, FileText } from "lucide-react";
 import { getDocument, type DocumentDetail } from "@/app/lib/api";
+import { Button } from "@/app/components/ui/Button";
+import { Skeleton } from "@/app/components/ui/Skeleton";
 
 export interface Highlight {
   documentId: string;
   charStart: number;
   charEnd: number;
-  // bumped each click so repeated clicks on the same citation re-scroll
+  page: number;
+  // bumped each click so repeated clicks on the same citation re-scroll + re-pulse
   nonce: number;
+}
+
+function CenterMessage({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+      {children}
+    </div>
+  );
 }
 
 export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
   const markRef = useRef<HTMLSpanElement>(null);
+
+  const load = useCallback((id: string) => {
+    setLoading(true);
+    setError(false);
+    getDocument(id)
+      .then(setDoc)
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
+  }, []);
 
   useEffect(() => {
     if (!highlight) return;
     if (doc?.id === highlight.documentId) return;
-    setLoading(true);
-    getDocument(highlight.documentId)
-      .then(setDoc)
-      .finally(() => setLoading(false));
-  }, [highlight, doc?.id]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch source doc when citation changes
+    load(highlight.documentId);
+  }, [highlight, doc?.id, load]);
 
   useEffect(() => {
-    if (markRef.current) {
-      markRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    markRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [highlight, doc]);
 
   if (!highlight) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-center text-sm text-neutral-500">
-        Click a citation marker in an answer to view the source passage here.
-      </div>
+      <CenterMessage>
+        <FileText className="h-7 w-7 text-muted-foreground" aria-hidden />
+        <p className="text-sm font-medium text-foreground">No source open</p>
+        <p className="max-w-xs text-xs text-muted-foreground">
+          Click a citation marker in an answer to view and highlight the exact
+          source passage here.
+        </p>
+      </CenterMessage>
+    );
+  }
+
+  if (error) {
+    return (
+      <CenterMessage>
+        <AlertTriangle className="h-7 w-7 text-danger" aria-hidden />
+        <p className="text-sm font-medium text-foreground">
+          Couldn&apos;t load the document
+        </p>
+        <p className="max-w-xs text-xs text-muted-foreground">
+          The source couldn&apos;t be fetched. Check that the backend is running.
+        </p>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="mt-1"
+          onClick={() => load(highlight.documentId)}
+        >
+          Try again
+        </Button>
+      </CenterMessage>
     );
   }
 
   if (loading || !doc) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-neutral-500">
-        Loading document…
+      <div className="flex h-full flex-col bg-surface">
+        <div className="border-b border-border px-4 py-3">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="mt-2 h-3 w-20" />
+        </div>
+        <div className="flex-1 space-y-2 p-4">
+          {Array.from({ length: 10 }).map((_, i) => (
+            <Skeleton key={i} className="h-3 w-full" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -52,23 +105,39 @@ export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
   const end = Math.max(start, Math.min(highlight.charEnd, text.length));
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
-        <p className="truncate text-sm font-medium">{doc.filename}</p>
-        <p className="text-xs text-neutral-500">
-          {doc.page_count ?? "?"} pages
-        </p>
-      </div>
-      <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-4 font-mono text-[13px] leading-relaxed">
-        {text.slice(0, start)}
-        <span
-          ref={markRef}
-          className="rounded bg-yellow-200 px-0.5 text-black dark:bg-yellow-400/80"
-        >
-          {text.slice(start, end)}
+    <div className="flex h-full flex-col bg-surface">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-foreground">
+            {doc.filename}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {doc.page_count ? `${doc.page_count} pages` : "Document"}
+          </p>
+        </div>
+        <span className="shrink-0 rounded-md bg-citation px-2 py-1 text-xs font-medium text-citation-foreground">
+          Cited · p. {highlight.page}
         </span>
-        {text.slice(end)}
-      </pre>
+      </div>
+      {text ? (
+        <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-4 font-mono text-[13px] leading-relaxed text-foreground">
+          {text.slice(0, start)}
+          <span
+            key={highlight.nonce}
+            ref={markRef}
+            className="rounded bg-highlight px-0.5 text-highlight-foreground animate-highlight-pulse"
+          >
+            {text.slice(start, end)}
+          </span>
+          {text.slice(end)}
+        </pre>
+      ) : (
+        <CenterMessage>
+          <p className="text-sm text-muted-foreground">
+            No extracted text available for this document yet.
+          </p>
+        </CenterMessage>
+      )}
     </div>
   );
 }

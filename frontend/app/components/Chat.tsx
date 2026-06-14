@@ -1,12 +1,17 @@
 "use client";
 
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { MessagesSquare, RotateCw, Send, Square } from "lucide-react";
 import { streamQuery, type Citation } from "@/app/lib/api";
+import { Button } from "@/app/components/ui/Button";
+import { useToast } from "@/app/components/ui/Toast";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
   citations?: Citation[];
+  error?: boolean;
 }
 
 function AnswerText({
@@ -22,7 +27,7 @@ function AnswerText({
   // Split on [n] markers, keeping the captured number.
   const parts = text.split(/\[(\d+)\]/g);
   return (
-    <p className="whitespace-pre-wrap leading-relaxed">
+    <>
       {parts.map((part, i) => {
         if (i % 2 === 1) {
           const marker = Number(part);
@@ -32,8 +37,9 @@ function AnswerText({
             <button
               key={i}
               onClick={() => onCite(citation)}
+              aria-label={`Source ${marker}: ${citation.filename}, page ${citation.page}. Click to view passage.`}
               title={`${citation.filename} · p.${citation.page}\n${citation.snippet}`}
-              className="mx-0.5 inline-flex items-center rounded bg-blue-100 px-1.5 text-xs font-medium text-blue-700 align-baseline hover:bg-blue-200 dark:bg-blue-500/20 dark:text-blue-300"
+              className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-citation px-1.5 align-[0.05em] text-xs font-semibold text-citation-foreground transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {marker}
             </button>
@@ -41,7 +47,7 @@ function AnswerText({
         }
         return <Fragment key={i}>{part}</Fragment>;
       })}
-    </p>
+    </>
   );
 }
 
@@ -50,28 +56,39 @@ export function Chat({ onCite }: { onCite: (c: Citation) => void }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const lastQuestionRef = useRef("");
+  const endRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const toast = useToast();
+  const reduceMotion = useReducedMotion();
 
-  async function send() {
-    const question = input.trim();
-    if (!question || busy) return;
-    setInput("");
+  // Auto-grow the input up to ~5 lines, then scroll internally.
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [input]);
+
+  const updateLast = (fn: (msg: Message) => Message) =>
+    setMessages((m) => {
+      const copy = [...m];
+      copy[copy.length - 1] = fn(copy[copy.length - 1]);
+      return copy;
+    });
+
+  // Keep the newest message in view as it streams.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "end",
+    });
+  }, [messages, reduceMotion]);
+
+  async function ask(question: string) {
     setBusy(true);
-    setMessages((m) => [
-      ...m,
-      { role: "user", content: question },
-      { role: "assistant", content: "", citations: [] },
-    ]);
-
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-
-    const updateLast = (fn: (msg: Message) => Message) =>
-      setMessages((m) => {
-        const copy = [...m];
-        copy[copy.length - 1] = fn(copy[copy.length - 1]);
-        return copy;
-      });
-
     try {
       await streamQuery(
         question,
@@ -85,60 +102,157 @@ export function Chat({ onCite }: { onCite: (c: Citation) => void }) {
         ctrl.signal,
       );
     } catch {
-      updateLast((msg) => ({
-        ...msg,
-        content: msg.content || "Something went wrong.",
-      }));
       setBusy(false);
+      if (ctrl.signal.aborted) return; // user stopped — keep partial answer
+      updateLast((msg) => ({ ...msg, error: true }));
+      toast({
+        message: "Couldn't get an answer. Is the backend running?",
+        variant: "error",
+        action: { label: "Retry", onClick: retry },
+      });
     }
   }
 
+  function send() {
+    const question = input.trim();
+    if (!question || busy) return;
+    setInput("");
+    lastQuestionRef.current = question;
+    setMessages((m) => [
+      ...m,
+      { role: "user", content: question },
+      { role: "assistant", content: "", citations: [] },
+    ]);
+    ask(question);
+  }
+
+  function retry() {
+    const question = lastQuestionRef.current;
+    if (!question || busy) return;
+    updateLast((msg) => ({ ...msg, content: "", citations: [], error: false }));
+    ask(question);
+  }
+
+  function stop() {
+    abortRef.current?.abort();
+    setBusy(false);
+  }
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-background">
       <div className="flex-1 space-y-4 overflow-auto p-4">
         {messages.length === 0 && (
-          <p className="text-sm text-neutral-500">
-            Ask a question about your documents.
-          </p>
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+            <MessagesSquare
+              className="h-7 w-7 text-muted-foreground"
+              aria-hidden
+            />
+            <p className="text-sm font-medium text-foreground">
+              Ask about your documents
+            </p>
+            <p className="max-w-xs text-xs text-muted-foreground">
+              Answers stream in with clickable{" "}
+              <span className="font-semibold text-citation-foreground">[1]</span>{" "}
+              citations that jump to the exact source passage.
+            </p>
+          </div>
         )}
-        {messages.map((m, i) =>
-          m.role === "user" ? (
-            <div key={i} className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl bg-neutral-900 px-4 py-2 text-sm text-white dark:bg-neutral-100 dark:text-black">
-                {m.content}
-              </div>
-            </div>
-          ) : (
-            <div key={i} className="text-sm">
+
+        {messages.map((m, i) => {
+          const isLast = i === messages.length - 1;
+          if (m.role === "user") {
+            return (
+              <motion.div
+                key={i}
+                initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
+                className="flex justify-end"
+              >
+                <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-4 py-2 text-sm text-accent-foreground">
+                  {m.content}
+                </div>
+              </motion.div>
+            );
+          }
+          return (
+            <motion.div
+              key={i}
+              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              aria-live={isLast && busy ? "polite" : undefined}
+              className="max-w-[90%] text-sm leading-relaxed text-foreground"
+            >
               {m.content ? (
-                <AnswerText
-                  text={m.content}
-                  citations={m.citations ?? []}
-                  onCite={onCite}
-                />
+                <p className="whitespace-pre-wrap break-words">
+                  <AnswerText
+                    text={m.content}
+                    citations={m.citations ?? []}
+                    onCite={onCite}
+                  />
+                  {isLast && busy && (
+                    <span
+                      className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-caret bg-accent align-middle"
+                      aria-hidden
+                    />
+                  )}
+                </p>
+              ) : m.error ? (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <span>Couldn&apos;t get an answer.</span>
+                  <button
+                    onClick={retry}
+                    className="inline-flex items-center gap-1 rounded font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" aria-hidden />
+                    Retry
+                  </button>
+                </div>
               ) : (
-                <span className="text-neutral-400">thinking…</span>
+                <span className="inline-flex items-center gap-2 text-muted-foreground">
+                  <span
+                    className="h-3 w-[2px] animate-caret bg-muted-foreground"
+                    aria-hidden
+                  />
+                  Thinking…
+                </span>
               )}
-            </div>
-          ),
-        )}
+            </motion.div>
+          );
+        })}
+        <div ref={endRef} />
       </div>
-      <div className="border-t border-neutral-200 p-3 dark:border-neutral-800">
-        <div className="flex gap-2">
-          <input
+
+      <div className="border-t border-border bg-surface p-3">
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={taRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            rows={1}
             placeholder="Ask about your documents…"
-            className="flex-1 rounded-lg border border-neutral-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700"
+            title="Enter to send · Shift+Enter for a new line"
+            className="max-h-32 flex-1 resize-none overflow-y-auto rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40"
+            aria-label="Ask a question about your documents. Enter to send, Shift plus Enter for a new line."
           />
-          <button
-            onClick={send}
-            disabled={busy}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-          >
-            {busy ? "…" : "Send"}
-          </button>
+          {busy ? (
+            <Button variant="secondary" onClick={stop} aria-label="Stop generating">
+              <Square className="h-4 w-4 fill-current" aria-hidden />
+              Stop
+            </Button>
+          ) : (
+            <Button onClick={send} disabled={!input.trim()} aria-label="Send question">
+              <Send className="h-4 w-4" aria-hidden />
+              Send
+            </Button>
+          )}
         </div>
       </div>
     </div>

@@ -47,6 +47,50 @@ the original "structured output for citations" spec.
 - Pydantic schemas live in `backend/app/schemas/`. SSE events: `citations`
   (first), then `token` deltas, then `done`.
 
+## Frontend design system
+
+Style direction: **minimal professional** — neutral surfaces, a single indigo
+accent, restrained borders/shadows, IDE-like calm. Geist sans (UI) + Geist mono
+(document text). The frontend uses Tailwind v4 **plus** semantic design tokens and
+a small set of in-house primitives (not "raw Tailwind utilities only").
+
+For any frontend UI work, consult the `ui-ux-pro-max` skill for style, color,
+typography, and accessibility guidance, and keep changes consistent with the
+tokens and primitives below.
+
+- **Semantic color tokens drive everything.** Defined as CSS vars in
+  `app/globals.css` (`:root` = light, `.dark` = dark) and mapped into Tailwind via
+  `@theme inline`. Use the token utilities — `bg-surface`, `bg-background`,
+  `bg-surface-muted`, `border-border`, `text-foreground`, `text-muted-foreground`,
+  `bg-accent`/`text-accent-foreground`, `bg-citation`/`text-citation-foreground`,
+  `bg-highlight`/`text-highlight-foreground`, and `text-success|warning|danger`.
+  **Do not** hardcode `neutral-*`/`blue-*`/`yellow-*` in components; add a token if
+  one is missing so both themes and contrast stay consistent.
+- **Dark mode is class-based** (`html.dark`), toggled by `ThemeToggle` (light /
+  dark / system, persisted in `localStorage` under `theme`). A blocking inline
+  script in `layout.tsx` `<head>` sets the class before paint to avoid FOUC; `html`
+  has `suppressHydrationWarning` because of it. The `dark:` variant is wired via
+  `@custom-variant dark` in `globals.css`, **not** `prefers-color-scheme`.
+- **Primitives live in `app/components/ui/`**: `Button`, `IconButton` (enforces an
+  `aria-label`), `Spinner`, `Skeleton`, `Toast` (`ToastProvider` + `useToast`,
+  `aria-live`, auto-dismiss), and `cn` (clsx wrapper). Prefer these over bespoke
+  markup. Surface async failures through `useToast`, not silent `catch {}`.
+- **Icons: `lucide-react` only** (consistent stroke, no emoji). **Motion:
+  `framer-motion`**, kept to ≤300ms transform/opacity, and every animation must
+  branch on `useReducedMotion()` (plus a global `prefers-reduced-motion` CSS reset).
+- **Responsive shell** (`app/page.tsx`): three panes (sidebar | chat | viewer) via
+  CSS grid at `lg+`; below `lg` the sidebar becomes a slide-in drawer (hamburger in
+  a mobile top bar) and chat/viewer become switchable Chat/Source tabs. Clicking a
+  citation calls `onCite`, which sets `highlight` **and** switches to the Source tab.
+  Use `h-dvh`/`min-h-dvh`, never `h-screen`.
+- **Accessibility is load-bearing:** `focus-visible` rings on all interactives,
+  `aria-label` on icon-only buttons, the streaming answer region is `aria-live`,
+  error toasts use `role="alert"`. Keep token color pairs at ≥4.5:1 in both themes.
+- The citation mechanism is unchanged: `[n]` markers still stream as plain text and
+  resolve against stored chunk metadata (see the "Citation mechanism" section). The
+  redesign only restyled the `[n]` chips and the highlight — it did not touch the
+  marker protocol.
+
 ## Running locally
 
 Prerequisites: Docker Desktop running, Ollama running (`ollama serve`) with
@@ -85,3 +129,8 @@ seeded org so Phase 1 runs without auth.
 - `backend/app/api/query.py` — SSE streaming endpoint
 - `backend/app/db/queries.py` — org-scoped data access (incl. vector search)
 - `supabase/migrations/0001_init.sql` — schema, HNSW index, dev seed
+- `frontend/app/globals.css` — design tokens, class-based dark mode, keyframes
+- `frontend/app/layout.tsx` — fonts, no-FOUC theme script, `ToastProvider`
+- `frontend/app/page.tsx` — responsive shell (3-pane grid → drawer + tabs)
+- `frontend/app/components/ui/` — primitives (Button, Toast, Skeleton, etc.)
+- `frontend/app/components/{Sidebar,Chat,DocumentViewer}.tsx` — the three panes

@@ -1,85 +1,204 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  UploadCloud,
+} from "lucide-react";
 import { listDocuments, uploadDocument, type DocumentItem } from "@/app/lib/api";
+import { ThemeToggle } from "@/app/components/ThemeToggle";
+import { Skeleton } from "@/app/components/ui/Skeleton";
+import { useToast } from "@/app/components/ui/Toast";
+import { cn } from "@/app/components/ui/cn";
 
-const STATUS_STYLE: Record<DocumentItem["status"], string> = {
-  pending: "text-amber-600",
-  processing: "text-amber-600",
-  ready: "text-green-600",
-  failed: "text-red-600",
-};
+const ACCEPT = ".pdf,.docx,.txt";
+const ALLOWED_EXT = ["pdf", "docx", "txt"];
+const MAX_BYTES = 25 * 1024 * 1024; // 25 MB
+
+function StatusLine({ doc }: { doc: DocumentItem }) {
+  if (doc.status === "ready") {
+    return (
+      <span className="flex items-center gap-1 text-xs text-success">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        Ready{doc.page_count ? ` · ${doc.page_count}p` : ""}
+      </span>
+    );
+  }
+  if (doc.status === "failed") {
+    return (
+      <span className="flex items-center gap-1 text-xs text-danger">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{doc.error ? doc.error : "Failed"}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1 text-xs text-warning">
+      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+      {doc.status === "processing" ? "Processing…" : "Pending…"}
+    </span>
+  );
+}
 
 export function Sidebar() {
   const [docs, setDocs] = useState<DocumentItem[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
 
   async function refresh() {
     try {
       setDocs(await listDocuments());
     } catch {
-      /* backend not up yet */
+      /* backend not up yet — list refresh is best-effort */
+    } finally {
+      setLoaded(true);
     }
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial + polled document fetch
     refresh();
     const t = setInterval(refresh, 2500);
     return () => clearInterval(t);
   }, []);
 
-  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function upload(file: File) {
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    if (!ALLOWED_EXT.includes(ext)) {
+      toast({
+        message: `Unsupported file type ".${ext}". Use PDF, DOCX, or TXT.`,
+        variant: "error",
+      });
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      toast({
+        message: `"${file.name}" is too large (max 25 MB).`,
+        variant: "error",
+      });
+      return;
+    }
     setUploading(true);
     try {
       await uploadDocument(file);
+      toast({ message: `Uploading "${file.name}"…`, variant: "success" });
       await refresh();
+    } catch {
+      toast({
+        message: `Upload failed for "${file.name}". Is the backend running?`,
+        variant: "error",
+      });
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
     }
   }
 
+  function onInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (file) upload(file);
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) upload(file);
+  }
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-neutral-200 p-4 dark:border-neutral-800">
-        <h1 className="mb-3 text-sm font-semibold">Document Intelligence</h1>
+    <div className="flex h-full flex-col bg-surface">
+      <div className="border-b border-border p-4">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h1 className="text-sm font-semibold text-foreground">
+            Document Intelligence
+          </h1>
+          <ThemeToggle />
+        </div>
         <input
           ref={fileRef}
           type="file"
-          accept=".pdf,.docx,.txt"
-          onChange={onFile}
+          accept={ACCEPT}
+          onChange={onInputChange}
           className="hidden"
         />
         <button
+          type="button"
           onClick={() => fileRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
           disabled={uploading}
-          className="w-full rounded-lg border border-dashed border-neutral-400 py-2 text-sm hover:bg-neutral-50 disabled:opacity-50 dark:hover:bg-neutral-900"
+          className={cn(
+            "flex w-full flex-col items-center gap-1.5 rounded-xl border border-dashed px-3 py-5 text-sm transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+            "disabled:cursor-not-allowed disabled:opacity-60",
+            dragging
+              ? "border-accent bg-accent/5 text-accent"
+              : "border-border text-muted-foreground hover:border-accent hover:text-foreground",
+          )}
         >
-          {uploading ? "Uploading…" : "+ Upload document"}
+          {uploading ? (
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+          ) : (
+            <UploadCloud className="h-5 w-5" aria-hidden />
+          )}
+          <span className="font-medium">
+            {uploading ? "Uploading…" : "Upload a document"}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            Drop or click · PDF, DOCX, TXT
+          </span>
         </button>
       </div>
+
       <div className="flex-1 overflow-auto p-2">
-        {docs.length === 0 && (
-          <p className="p-2 text-xs text-neutral-500">No documents yet.</p>
-        )}
-        {docs.map((d) => (
-          <div
-            key={d.id}
-            className="rounded-lg px-2 py-2 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-900"
-          >
-            <p className="truncate">{d.filename}</p>
-            <p className={`text-xs ${STATUS_STYLE[d.status]}`}>
-              {d.status}
-              {d.status === "ready" && d.page_count
-                ? ` · ${d.page_count}p`
-                : ""}
-              {d.status === "failed" && d.error ? ` · ${d.error}` : ""}
+        {!loaded ? (
+          <div className="space-y-2 p-1">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : docs.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+            <FileText className="h-6 w-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm font-medium text-foreground">
+              No documents yet
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Upload a PDF, DOCX, or TXT file to start asking questions.
             </p>
           </div>
-        ))}
+        ) : (
+          <ul className="space-y-0.5">
+            {docs.map((d) => (
+              <li
+                key={d.id}
+                className="rounded-lg px-2 py-2 transition-colors hover:bg-surface-muted"
+              >
+                <p className="flex items-center gap-1.5 truncate text-sm text-foreground">
+                  <FileText
+                    className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                    aria-hidden
+                  />
+                  <span className="truncate">{d.filename}</span>
+                </p>
+                <div className="mt-0.5 pl-5">
+                  <StatusLine doc={d} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );
