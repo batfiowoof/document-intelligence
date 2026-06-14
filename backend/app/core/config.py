@@ -18,7 +18,14 @@ class Settings(BaseSettings):
     llm_num_ctx: int = 4096
 
     # Database
-    database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    # The app connects as the limited `app_user` role (created in 0002_rls.sql),
+    # NOT the `postgres` superuser — RLS is bypassed for superusers/table owners,
+    # so connecting as a superuser would silently disable tenant isolation.
+    database_url: str = "postgresql://app_user:app_user@127.0.0.1:54322/postgres"
+    # Superuser DSN, used only by migrations/tooling and the RLS test fixtures
+    # (which must seed cross-tenant rows that bypass RLS). The running app never
+    # uses this.
+    admin_database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 
     # Auth (Phase 1 dev fallback)
     dev_org_id: str = "00000000-0000-0000-0000-000000000001"

@@ -15,8 +15,11 @@
 # Shared env for the backend API and the worker — they run the same image/config
 # and both reach the DB, Ollama and Redis by compose service name.
 x-backend-env: &backend-env
-  # Inside the compose network the DB is reached by service name + 5432.
-  DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+  # Inside the compose network the DB is reached by service name + 5432. The app
+  # connects as the limited `app_user` role (created by 0002_rls.sql) so RLS is
+  # enforced — RLS is bypassed for the `postgres` superuser.
+  DATABASE_URL: postgresql://app_user:app_user@db:5432/postgres
+  ADMIN_DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
   # Default: host Ollama. When using the containerized `ollama` service below,
   # override to http://ollama:11434 (e.g. in a root .env file).
   OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}

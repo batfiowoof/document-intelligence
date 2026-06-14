@@ -40,8 +40,12 @@ the original "structured output for citations" spec.
 - **Backend is async end-to-end.** Use `async def`, `httpx` for external calls
   (Ollama), `asyncpg` for the DB. No sync DB drivers.
 - **Every query is scoped by `org_id`.** All data-access functions in
-  `backend/app/db/queries.py` take `org_id`. Phase 2 adds Postgres RLS keyed on
-  the same `org_id`; never rely on the WHERE clause alone once RLS lands.
+  `backend/app/db/queries.py` take `org_id` and run inside
+  `database.org_connection(org_id)`, which sets the transaction-local
+  `app.org_id` GUC that Postgres RLS keys off (migration `0002_rls.sql`). RLS —
+  not the WHERE clause — is the isolation boundary; the app connects as the
+  limited `app_user` role (NOT the `postgres` superuser, which bypasses RLS). The
+  explicit `WHERE org_id = $1` clauses remain as defense-in-depth.
 - **Embedding dimension (1024 for bge-m3) is a migration constant.** Changing the
   embed model means changing `vector(1024)` in the migration and re-embedding
   everything. The `chunks.embedding` index is HNSW + cosine.
@@ -113,13 +117,20 @@ cd backend; .venv\Scripts\python.exe -m arq app.worker.WorkerSettings
 
 # 5. Frontend  (http://localhost:3000)
 cd frontend; npm run dev
+
+# RLS tenant-isolation tests (DB must be up with 0002_rls.sql applied)
+backend\.venv\Scripts\python.exe -m pytest -q --rootdir backend backend/tests
 ```
 
 Config: copy `backend/.env.example` to `backend/.env`. The default
-`DATABASE_URL` matches local Supabase (port 54322) and `REDIS_URL` matches the
-Redis container above. `DEV_ORG_ID` matches the seeded org so Phase 1 runs
-without auth. Uploads are ingested by the **worker**, not the API — if no worker
-is running, documents stay `pending`.
+`DATABASE_URL` connects as the limited `app_user` role (created by
+`0002_rls.sql`) on local Supabase (port 54322) so RLS is enforced;
+`ADMIN_DATABASE_URL` is the `postgres` superuser DSN used only by tooling/tests.
+`REDIS_URL` matches the Redis container above. `DEV_ORG_ID` matches the seeded
+org so Phase 1 runs without auth. Uploads are ingested by the **worker**, not the
+API — if no worker is running, documents stay `pending`. After pulling RLS
+changes, re-run `npx supabase db reset` so `0002_rls.sql` (the `app_user` role)
+is applied, or the app can't connect.
 
 ## Running with Docker
 
@@ -161,9 +172,11 @@ Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
 - **Phase 1 (built):** local-disk file storage, dev-org fallback auth, char-range
   highlighting over extracted text. No RLS, no reranker.
 - **Phase 2 (in progress):** ARQ + Redis ingestion worker (**done**, local —
-  `backend/app/worker.py`); still planned: Supabase Storage + Auth, Postgres RLS
-  policies + JWT→org wiring, Cohere reranker, PDF coordinate (bbox) highlighting
-  over the rendered PDF, and prod Redis (Upstash).
+  `backend/app/worker.py`); Postgres RLS multi-tenant isolation (**done**, local
+  — `0002_rls.sql` + `database.org_connection` + `tests/test_rls_isolation.py`);
+  still planned: Supabase Storage + Auth (and making the JWT mandatory in prod),
+  Cohere reranker, PDF coordinate (bbox) highlighting over the rendered PDF, and
+  prod Redis (Upstash).
 
 ## Key files
 
@@ -173,7 +186,10 @@ Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
 - `backend/app/rag/{retrieval,prompt}.py` — top-k search + cited-answer prompt
 - `backend/app/api/query.py` — SSE streaming endpoint
 - `backend/app/db/queries.py` — org-scoped data access (incl. vector search)
+- `backend/app/db/database.py` — asyncpg pool + `org_connection` (sets RLS GUC)
 - `supabase/migrations/0001_init.sql` — schema, HNSW index, dev seed
+- `supabase/migrations/0002_rls.sql` — `app_user` role + RLS policies (Phase 2)
+- `backend/tests/test_rls_isolation.py` — tenant-isolation tests (run as `app_user`)
 - `frontend/app/globals.css` — design tokens, class-based dark mode, keyframes
 - `frontend/app/layout.tsx` — fonts, no-FOUC theme script, `ToastProvider`
 - `frontend/app/page.tsx` — responsive shell (3-pane grid → drawer + tabs)

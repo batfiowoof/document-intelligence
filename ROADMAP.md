@@ -21,15 +21,26 @@ Ingestion no longer runs via FastAPI `BackgroundTasks`; it runs in a standalone
   container (`docker compose` adds `redis` + `worker` services). Prod (Upstash)
   is still pending.
 
-### 2. Row-Level Security (multi-tenant isolation)
-`org_id` columns already exist on every table. Add the enforcement layer:
-- `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` + `org_id`-scoped policies on
-  `collections`, `documents`, `chunks` (new migration `0002_rls.sql`).
-- FastAPI verifies the Supabase JWT (`app/core/auth.py` already decodes it) and
-  sets the request's `org_id` so RLS enforces isolation at the DB layer — stop
-  relying on the WHERE clause alone.
-- Add a tenant-isolation test: tenant A's JWT cannot read tenant B's rows even
-  with a crafted query.
+### 2. Row-Level Security (multi-tenant isolation) — ✅ done (local)
+`org_id` columns already existed on every table; the enforcement layer is now in
+place (`supabase/migrations/0002_rls.sql`):
+- A dedicated **non-superuser** role `app_user` connects the API + worker
+  (`DATABASE_URL`). This is load-bearing: RLS is bypassed for superusers/table
+  owners, so the Phase 1 `postgres` connection would have silently disabled it.
+- `ENABLE ROW LEVEL SECURITY` + a `FOR ALL` `org_isolation` policy on
+  `collections`, `documents`, `chunks`, keyed on a transaction-local GUC
+  `app.org_id`. Unset GUC ⇒ NULL ⇒ no rows (fail-closed).
+- `app/db/database.py:org_connection(org_id)` opens a transaction, sets the GUC
+  with `set_config(..., is_local => true)` (so it can't leak across pooled
+  connections), and yields the connection. Every `queries.py` function and the
+  ingestion worker route through it; `org_id` resolved by `app/core/auth.py`
+  (JWT claim or `DEV_ORG_ID` fallback) is what gets fed in.
+- Tenant-isolation tests in `backend/tests/test_rls_isolation.py` (connect as
+  `app_user`, not `postgres`): cross-org reads/select-by-id return nothing, an
+  unset GUC is fail-closed, and a cross-org INSERT is rejected by WITH CHECK.
+
+Still pending (depends on step 3): making the JWT **mandatory** in prod (drop the
+`DEV_ORG_ID` fallback) so an unauthenticated request can't resolve to the dev org.
 
 ### 3. Supabase Storage + Auth (replace local fallbacks)
 - Swap local-disk upload storage (`STORAGE_DIR`) for **Supabase Storage**;

@@ -25,13 +25,13 @@ async def ingest_document(
     filename: str,
 ) -> None:
     try:
-        await queries.set_document_status(document_id, "processing")
+        await queries.set_document_status(org_id, document_id, "processing")
 
         parsed = parse_document(data, mime, filename)
         chunks = chunk_document(parsed)
         if not chunks:
             await queries.set_document_status(
-                document_id, "failed", error="No extractable text found."
+                org_id, document_id, "failed", error="No extractable text found."
             )
             return
 
@@ -43,6 +43,7 @@ async def ingest_document(
 
         await queries.insert_chunks(org_id, document_id, chunks, embeddings)
         await queries.set_document_status(
+            org_id,
             document_id,
             "ready",
             page_count=parsed.page_count,
@@ -51,4 +52,4 @@ async def ingest_document(
         logger.info("Ingested document %s (%d chunks)", document_id, len(chunks))
     except Exception as exc:  # noqa: BLE001
         logger.exception("Ingestion failed for %s", document_id)
-        await queries.set_document_status(document_id, "failed", error=str(exc))
+        await queries.set_document_status(org_id, document_id, "failed", error=str(exc))
