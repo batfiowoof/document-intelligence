@@ -1,3 +1,5 @@
+import { authHeaders } from "./supabase";
+
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -28,13 +30,19 @@ export interface Citation {
 }
 
 export async function listDocuments(): Promise<DocumentItem[]> {
-  const res = await fetch(`${API_URL}/documents`, { cache: "no-store" });
+  const res = await fetch(`${API_URL}/documents`, {
+    cache: "no-store",
+    headers: { ...(await authHeaders()) },
+  });
   if (!res.ok) throw new Error("Failed to list documents");
   return res.json();
 }
 
 export async function getDocument(id: string): Promise<DocumentDetail> {
-  const res = await fetch(`${API_URL}/documents/${id}`, { cache: "no-store" });
+  const res = await fetch(`${API_URL}/documents/${id}`, {
+    cache: "no-store",
+    headers: { ...(await authHeaders()) },
+  });
   if (!res.ok) throw new Error("Failed to load document");
   return res.json();
 }
@@ -44,6 +52,8 @@ export async function uploadDocument(file: File): Promise<DocumentItem> {
   form.append("file", file);
   const res = await fetch(`${API_URL}/documents`, {
     method: "POST",
+    // No explicit Content-Type: the browser sets the multipart boundary itself.
+    headers: { ...(await authHeaders()) },
     body: form,
   });
   if (!res.ok) throw new Error("Upload failed");
@@ -67,7 +77,7 @@ export async function streamQuery(
 ): Promise<void> {
   const res = await fetch(`${API_URL}/query`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify({ question }),
     signal,
   });

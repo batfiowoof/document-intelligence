@@ -27,15 +27,31 @@ class Settings(BaseSettings):
     # uses this.
     admin_database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 
-    # Auth (Phase 1 dev fallback)
+    # Auth
+    # When `auth_required` is true the JWT is mandatory: a request without a valid
+    # Supabase token carrying `app_metadata.org_id` is rejected (no dev fallback).
+    # When false (local dev default) an unauthenticated request resolves to
+    # `dev_org_id` so the stack runs login-free.
     dev_org_id: str = "00000000-0000-0000-0000-000000000001"
     supabase_jwt_secret: str = ""
+    auth_required: bool = False
 
     # Retrieval
     top_k: int = 6
 
     # Storage
+    # `local` keeps Phase 1 on-disk behaviour (and the plain-pgvector
+    # docker-compose path); `supabase` uploads to Supabase Storage over its REST
+    # API. See app/core/storage.py.
+    storage_backend: str = "local"  # local | supabase
     storage_dir: str = "./_storage"
+    storage_bucket: str = "documents"
+
+    # Supabase (Storage REST API + Auth). `supabase_url` is the API gateway
+    # (default local Supabase). The service-role key is used only by the backend
+    # to read/write Storage objects and never reaches the browser.
+    supabase_url: str = "http://127.0.0.1:54321"
+    supabase_service_role_key: str = ""
 
     # Queue (Phase 2 worker) — Redis backing the ARQ ingestion worker.
     redis_url: str = "redis://localhost:6379"

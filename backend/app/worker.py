@@ -15,6 +15,7 @@ import logging
 from arq.connections import RedisSettings
 
 from app.core.config import settings
+from app.core.storage import storage
 from app.db.database import close_pool, get_pool
 from app.ingestion.pipeline import ingest_document
 
@@ -34,9 +35,13 @@ async def ingest(
     mime: str,
     filename: str,
 ) -> None:
-    """Read the uploaded file from disk and run the ingestion pipeline."""
-    with open(storage_path, "rb") as f:
-        data = f.read()
+    """Read the uploaded file back from storage and run the ingestion pipeline.
+
+    The bytes are fetched from the configured storage backend (local disk or
+    Supabase Storage) by the same `storage_path` key the upload endpoint saved,
+    so the API and worker need no shared disk volume when using Supabase Storage.
+    """
+    data = await storage.download(storage_path)
     await ingest_document(org_id, document_id, data, mime, filename)
 
 

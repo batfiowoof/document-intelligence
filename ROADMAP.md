@@ -39,14 +39,27 @@ place (`supabase/migrations/0002_rls.sql`):
   `app_user`, not `postgres`): cross-org reads/select-by-id return nothing, an
   unset GUC is fail-closed, and a cross-org INSERT is rejected by WITH CHECK.
 
-Still pending (depends on step 3): making the JWT **mandatory** in prod (drop the
-`DEV_ORG_ID` fallback) so an unauthenticated request can't resolve to the dev org.
+Done in step 3: the JWT can be made **mandatory** via `AUTH_REQUIRED=true`, which
+drops the `DEV_ORG_ID` fallback so an unauthenticated request 401s instead of
+resolving to the dev org.
 
-### 3. Supabase Storage + Auth (replace local fallbacks)
-- Swap local-disk upload storage (`STORAGE_DIR`) for **Supabase Storage**;
-  store the storage object path on `documents.storage_path` (column exists).
-- Wire the frontend to **Supabase Auth** (login/session) and send the JWT on
-  every API call; drop the `DEV_ORG_ID` fallback in prod.
+### 3. Supabase Storage + Auth (replace local fallbacks) — ✅ done (local)
+- Uploads go to **Supabase Storage** instead of local disk: a pluggable storage
+  client (`backend/app/core/storage.py`, `STORAGE_BACKEND=local|supabase`) writes
+  the object under `<org_id>/<uuid>_<file>` and the worker downloads it back, so
+  the API and worker no longer need a shared disk volume. `documents.storage_path`
+  now holds the object key.
+- **Supabase Auth** is wired into the frontend (`AuthProvider` + login gate;
+  `@supabase/supabase-js`), and every backend call carries the access token
+  (`authHeaders()` in `frontend/app/lib/api.ts`). A signup trigger
+  (`supabase/migrations/0003_auth.sql`) creates a personal org + `org_members`
+  row and writes `org_id` into the user's `app_metadata`, which GoTrue surfaces
+  as a JWT claim — so `app/core/auth.py` resolves the org from the token. With
+  `AUTH_REQUIRED=true` the JWT is mandatory (no `DEV_ORG_ID` fallback).
+
+Still pending for prod: hosting (step 6) and migrating the Supabase-CLI-free
+docker-compose DB to the full Supabase stack (it still runs plain pgvector with
+`STORAGE_BACKEND=local` + `AUTH_REQUIRED=false`).
 
 ### 4. Cohere reranker
 Insert a rerank step between retrieval and synthesis in `app/rag/retrieval.py`:

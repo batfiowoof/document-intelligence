@@ -6,12 +6,14 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
+  LogOut,
   MessageSquarePlus,
   Trash2,
   UploadCloud,
 } from "lucide-react";
 import { listDocuments, uploadDocument, type DocumentItem } from "@/app/lib/api";
 import { ThemeToggle } from "@/app/components/ThemeToggle";
+import { useAuth } from "@/app/components/AuthProvider";
 import { Skeleton } from "@/app/components/ui/Skeleton";
 import { useToast } from "@/app/components/ui/Toast";
 import { cn } from "@/app/components/ui/cn";
@@ -75,6 +77,7 @@ export function Sidebar({
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const { user, signOut } = useAuth();
 
   async function refresh() {
     try {
@@ -304,6 +307,26 @@ export function Sidebar({
           )}
         </div>
       </section>
+
+      {/* Account — only when signed in (auth enabled). */}
+      {user && (
+        <div className="flex items-center gap-2 border-t border-border px-3 py-2">
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+            title={user.email ?? undefined}
+          >
+            {user.email}
+          </span>
+          <button
+            type="button"
+            onClick={() => signOut()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden />
+            Sign out
+          </button>
+        </div>
+      )}
     </div>
   );
 }

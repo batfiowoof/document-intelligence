@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import os
 import uuid
 
 from arq import ArqRedis
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from app.core.auth import get_org_id
-from app.core.config import settings
+from app.core.storage import storage
 from app.db import queries
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -42,11 +41,13 @@ async def upload_document(
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
 
-    # Phase 1 storage: local disk. Phase 2: Supabase Storage.
-    os.makedirs(settings.storage_dir, exist_ok=True)
-    storage_path = os.path.join(settings.storage_dir, f"{uuid.uuid4()}_{file.filename}")
-    with open(storage_path, "wb") as f:
-        f.write(data)
+    # Object key is org-prefixed so tenants never share a path namespace. The
+    # storage backend (local disk or Supabase Storage) is chosen by config; the
+    # worker reads the bytes back from this same key.
+    storage_path = f"{org_id}/{uuid.uuid4()}_{file.filename}"
+    await storage.upload(
+        storage_path, data, file.content_type or "application/octet-stream"
+    )
 
     doc = await queries.create_document(
         org_id=org_id,

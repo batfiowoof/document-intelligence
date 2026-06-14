@@ -155,7 +155,10 @@ docker compose up --build      # db + redis + backend(:8000) + worker + frontend
   ingestion). Uploads persist in the `backend-storage` volume (`/app/_storage`).
 - **worker** — reuses the **backend** image (`command: arq app.worker.WorkerSettings`),
   shares the `backend-storage` volume so it reads uploaded files from disk, and
-  runs the parse→chunk→embed→store pipeline off the Redis queue.
+  runs the parse→chunk→embed→store pipeline off the Redis queue. The shared volume
+  is only needed for `STORAGE_BACKEND=local` (the compose default); with
+  `STORAGE_BACKEND=supabase` the worker downloads bytes from Supabase Storage and
+  the volume is unnecessary.
 - **frontend** — multi-stage Next.js **standalone** image (`output: "standalone"`
   in `next.config.ts`). `NEXT_PUBLIC_API_URL` is a **build arg** baked into the
   client bundle — it must be the browser-facing URL (`http://localhost:8000`),
@@ -174,22 +177,29 @@ Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
 - **Phase 2 (in progress):** ARQ + Redis ingestion worker (**done**, local —
   `backend/app/worker.py`); Postgres RLS multi-tenant isolation (**done**, local
   — `0002_rls.sql` + `database.org_connection` + `tests/test_rls_isolation.py`);
-  still planned: Supabase Storage + Auth (and making the JWT mandatory in prod),
-  Cohere reranker, PDF coordinate (bbox) highlighting over the rendered PDF, and
-  prod Redis (Upstash).
+  Supabase Storage + Auth (**done**, local — `backend/app/core/storage.py` with
+  `STORAGE_BACKEND`, `0003_auth.sql` signup trigger → `org_id` JWT claim,
+  `AuthProvider`/login gate, `AUTH_REQUIRED` to make the JWT mandatory); still
+  planned: Cohere reranker, PDF coordinate (bbox) highlighting over the rendered
+  PDF, and prod Redis (Upstash) + hosting.
 
 ## Key files
 
 - `backend/app/core/ollama.py` — Ollama embed + streaming chat client
 - `backend/app/ingestion/{parser,chunker,pipeline}.py` — parse→chunk→embed
 - `backend/app/worker.py` — ARQ `WorkerSettings` + `ingest` task (Redis queue)
+- `backend/app/core/storage.py` — pluggable object storage (local disk | Supabase)
+- `backend/app/core/auth.py` — org_id from JWT `app_metadata` (mandatory if `AUTH_REQUIRED`)
 - `backend/app/rag/{retrieval,prompt}.py` — top-k search + cited-answer prompt
 - `backend/app/api/query.py` — SSE streaming endpoint
 - `backend/app/db/queries.py` — org-scoped data access (incl. vector search)
 - `backend/app/db/database.py` — asyncpg pool + `org_connection` (sets RLS GUC)
 - `supabase/migrations/0001_init.sql` — schema, HNSW index, dev seed
 - `supabase/migrations/0002_rls.sql` — `app_user` role + RLS policies (Phase 2)
+- `supabase/migrations/0003_auth.sql` — signup trigger → org + `org_id` JWT claim
 - `backend/tests/test_rls_isolation.py` — tenant-isolation tests (run as `app_user`)
+- `frontend/app/lib/supabase.ts` — browser Auth client + `authHeaders()`
+- `frontend/app/components/{AuthProvider,AuthGate}.tsx` — session context + login gate
 - `frontend/app/globals.css` — design tokens, class-based dark mode, keyframes
 - `frontend/app/layout.tsx` — fonts, no-FOUC theme script, `ToastProvider`
 - `frontend/app/page.tsx` — responsive shell (3-pane grid → drawer + tabs)
