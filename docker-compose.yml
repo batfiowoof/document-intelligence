@@ -1,0 +1,90 @@
+# Document Intelligence — full local stack.
+#
+#   docker compose up --build
+#       db        Postgres + pgvector (auto-applies supabase/migrations on first run)
+#       backend   FastAPI API on http://localhost:8000
+#       frontend  Next.js app on http://localhost:3000
+#
+# Ollama is NOT containerized by default — the backend talks to Ollama running on
+# the host (so it can use your GPU). Run `ollama serve` on the host with bge-m3 +
+# qwen2.5:3b pulled. To run Ollama in a container instead, see the `ollama`
+# service at the bottom and the note in CLAUDE.md.
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      # Host 54322 matches the default DATABASE_URL, so host-run tooling/tests
+      # keep working against this container.
+      - "54322:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # *.sql here run once, on first init of an empty data volume.
+      - ./supabase/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      # Inside the compose network the DB is reached by service name + 5432.
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+      # Default: host Ollama. When using the containerized `ollama` service below,
+      # override to http://ollama:11434 (e.g. in a root .env file).
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
+      EMBED_DIM: ${EMBED_DIM:-1024}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+      LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
+      DEV_ORG_ID: ${DEV_ORG_ID:-00000000-0000-0000-0000-000000000001}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      TOP_K: ${TOP_K:-6}
+      STORAGE_DIR: /app/_storage
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend-storage:/app/_storage
+    extra_hosts:
+      # Lets the container resolve host.docker.internal on Linux too.
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the client bundle — must be the URL the browser uses.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # Optional containerized Ollama. Enable with:  docker compose --profile ollama up
+  # Then set OLLAMA_BASE_URL=http://ollama:11434 for the backend (root .env).
+  # CPU-only by default; GPU passthrough needs the NVIDIA Container Toolkit. After
+  # first start, pull models:  docker compose exec ollama ollama pull qwen2.5:3b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  backend-storage:
+  ollama-data:

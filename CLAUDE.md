@@ -112,6 +112,35 @@ Config: copy `backend/.env.example` to `backend/.env`. The default
 `DATABASE_URL` matches local Supabase (port 54322). `DEV_ORG_ID` matches the
 seeded org so Phase 1 runs without auth.
 
+## Running with Docker
+
+`docker-compose.yml` (repo root) runs the whole app — **except Ollama** — in
+containers. There are per-service Dockerfiles in `backend/` and `frontend/`.
+
+```powershell
+# Host Ollama must be running with bge-m3 + qwen2.5:3b pulled (uses your GPU).
+ollama serve
+docker compose up --build      # db + backend(:8000) + frontend(:3000)
+```
+
+- **db** — `pgvector/pgvector:pg16`. `supabase/migrations/*.sql` is mounted into
+  `/docker-entrypoint-initdb.d`, so the schema + Dev Org seed apply automatically
+  on first run (empty volume only). The plain migration is Supabase-CLI-free; the
+  full Supabase stack (Auth/Storage) is still a Phase 2 concern. Host port 54322
+  matches the default `DATABASE_URL`, so host-run tooling hits the same DB.
+- **backend** — `python:3.11-slim`, uvicorn on `:8000`; reaches the DB at
+  `db:5432`. Uploads persist in the `backend-storage` volume (`/app/_storage`).
+- **frontend** — multi-stage Next.js **standalone** image (`output: "standalone"`
+  in `next.config.ts`). `NEXT_PUBLIC_API_URL` is a **build arg** baked into the
+  client bundle — it must be the browser-facing URL (`http://localhost:8000`),
+  not the `backend` service name, because `streamQuery` runs in the browser.
+- **Ollama** — not containerized by default so it can use the host GPU; the
+  backend reaches it via `host.docker.internal`. To run it in a container instead:
+  `docker compose --profile ollama up`, then set `OLLAMA_BASE_URL=http://ollama:11434`
+  (root `.env`) and `docker compose exec ollama ollama pull qwen2.5:3b` / `bge-m3`.
+
+Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
+
 ## Phase 1 (current) vs Phase 2
 
 - **Phase 1 (built):** local-disk file storage, ingestion via FastAPI
