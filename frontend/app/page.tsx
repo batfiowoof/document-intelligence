@@ -1,32 +1,97 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { FileText, Menu, MessagesSquare, X } from "lucide-react";
 import { Sidebar } from "@/app/components/Sidebar";
 import { Chat } from "@/app/components/Chat";
-import { DocumentViewer, type Highlight } from "@/app/components/DocumentViewer";
+import { DocumentViewer, type SourceView } from "@/app/components/DocumentViewer";
+import { ResizeHandle } from "@/app/components/ResizeHandle";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { cn } from "@/app/components/ui/cn";
+import { useConversations } from "@/app/lib/useConversations";
 import type { Citation } from "@/app/lib/api";
 
 type Tab = "chat" | "source";
 
+const SIDEBAR_PX = 260;
+const HANDLE_PX = 6;
+const SPLIT_KEY = "chatViewerSplit";
+const MIN_RATIO = 0.2;
+const MAX_RATIO = 0.8;
+
 export default function Home() {
-  const [highlight, setHighlight] = useState<Highlight | null>(null);
+  const [source, setSource] = useState<SourceView | null>(null);
   const [tab, setTab] = useState<Tab>("chat");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [ratio, setRatio] = useState(0.5);
   const reduceMotion = useReducedMotion();
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  const {
+    conversations,
+    activeId,
+    active,
+    setActiveMessages,
+    newConversation,
+    selectConversation,
+    deleteConversation,
+  } = useConversations();
+
+  // Lightweight summaries (id + title), most-recently-updated first, so the
+  // sidebar list doesn't carry full message arrays.
+  const summaries = useMemo(
+    () =>
+      [...conversations]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((c) => ({ id: c.id, title: c.title })),
+    [conversations],
+  );
+
+  // Load the persisted split ratio after mount (avoids a hydration mismatch on
+  // the inline CSS vars).
+  useEffect(() => {
+    const stored = Number(localStorage.getItem(SPLIT_KEY));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration of persisted split
+    if (stored >= MIN_RATIO && stored <= MAX_RATIO) setRatio(stored);
+  }, []);
+
+  const onRatio = useCallback((r: number) => {
+    setRatio(r);
+    try {
+      localStorage.setItem(SPLIT_KEY, String(r));
+    } catch {
+      /* persistence is best-effort */
+    }
+  }, []);
+
+  const getRegion = useCallback(() => {
+    const el = gridRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return {
+      left: rect.left + SIDEBAR_PX,
+      width: rect.width - SIDEBAR_PX - HANDLE_PX,
+    };
+  }, []);
 
   function onCite(c: Citation) {
-    setHighlight({
+    setSource({
       documentId: c.document_id,
-      charStart: c.char_start,
-      charEnd: c.char_end,
-      page: c.page,
-      nonce: Date.now(),
+      highlight: {
+        charStart: c.char_start,
+        charEnd: c.char_end,
+        page: c.page,
+        nonce: Date.now(),
+      },
     });
     setTab("source"); // jump to the source on mobile (no-op visually on desktop)
+  }
+
+  function openDocument(id: string) {
+    setSource({ documentId: id, highlight: null });
+    setTab("source");
+    setDrawerOpen(false);
   }
 
   // Close the mobile drawer on Escape.
@@ -37,8 +102,27 @@ export default function Home() {
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
+  const sidebarProps = {
+    conversations: summaries,
+    activeConversationId: activeId,
+    onNewConversation: newConversation,
+    onSelectConversation: selectConversation,
+    onDeleteConversation: deleteConversation,
+    onOpenDocument: openDocument,
+    activeDocumentId: source?.documentId,
+  };
+
   return (
-    <div className="flex h-dvh flex-col overflow-hidden lg:grid lg:grid-cols-[260px_minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-1 lg:divide-x lg:divide-border">
+    <div
+      ref={gridRef}
+      style={
+        {
+          "--chat-fr": `${ratio}fr`,
+          "--view-fr": `${1 - ratio}fr`,
+        } as React.CSSProperties
+      }
+      className="flex h-dvh flex-col overflow-hidden lg:grid lg:grid-rows-1 lg:[grid-template-columns:260px_minmax(0,var(--chat-fr))_6px_minmax(0,var(--view-fr))]"
+    >
       {/* Mobile top bar */}
       <header className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2 lg:hidden">
         <IconButton label="Open documents" onClick={() => setDrawerOpen(true)}>
@@ -50,8 +134,8 @@ export default function Home() {
       </header>
 
       {/* Sidebar — desktop column */}
-      <aside className="hidden min-h-0 lg:block">
-        <Sidebar />
+      <aside className="hidden min-h-0 border-r border-border lg:block">
+        <Sidebar {...sidebarProps} />
       </aside>
 
       {/* Chat — column on desktop, tab panel on mobile */}
@@ -62,8 +146,16 @@ export default function Home() {
           "lg:block lg:flex-none",
         )}
       >
-        <Chat onCite={onCite} />
+        <Chat
+          key={activeId}
+          messages={active?.messages ?? []}
+          setMessages={setActiveMessages}
+          onCite={onCite}
+        />
       </section>
+
+      {/* Resize handle — desktop only (its own grid track) */}
+      <ResizeHandle ratio={ratio} onRatio={onRatio} getRegion={getRegion} />
 
       {/* Source viewer — column on desktop, tab panel on mobile */}
       <section
@@ -73,7 +165,7 @@ export default function Home() {
           "lg:block lg:flex-none",
         )}
       >
-        <DocumentViewer highlight={highlight} />
+        <DocumentViewer view={source} />
       </section>
 
       {/* Mobile tab bar */}
@@ -97,7 +189,7 @@ export default function Home() {
           >
             <Icon className="h-4 w-4" aria-hidden />
             {label}
-            {id === "source" && highlight && tab !== "source" && (
+            {id === "source" && source && tab !== "source" && (
               <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />
             )}
           </button>
@@ -137,7 +229,7 @@ export default function Home() {
                   </IconButton>
                 </div>
                 <div className="min-h-0 flex-1">
-                  <Sidebar />
+                  <Sidebar {...sidebarProps} />
                 </div>
               </div>
             </motion.aside>

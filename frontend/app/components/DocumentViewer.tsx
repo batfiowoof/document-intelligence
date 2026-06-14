@@ -7,12 +7,17 @@ import { Button } from "@/app/components/ui/Button";
 import { Skeleton } from "@/app/components/ui/Skeleton";
 
 export interface Highlight {
-  documentId: string;
   charStart: number;
   charEnd: number;
   page: number;
   // bumped each click so repeated clicks on the same citation re-scroll + re-pulse
   nonce: number;
+}
+
+export interface SourceView {
+  documentId: string;
+  /** Present when opened from a citation; null when browsing the whole doc. */
+  highlight: Highlight | null;
 }
 
 function CenterMessage({ children }: { children: React.ReactNode }) {
@@ -23,11 +28,13 @@ function CenterMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
+export function DocumentViewer({ view }: { view: SourceView | null }) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const markRef = useRef<HTMLSpanElement>(null);
+
+  const highlight = view?.highlight ?? null;
 
   const load = useCallback((id: string) => {
     setLoading(true);
@@ -39,24 +46,25 @@ export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
   }, []);
 
   useEffect(() => {
-    if (!highlight) return;
-    if (doc?.id === highlight.documentId) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch source doc when citation changes
-    load(highlight.documentId);
-  }, [highlight, doc?.id, load]);
+    if (!view) return;
+    if (doc?.id === view.documentId) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch source doc when selection changes
+    load(view.documentId);
+  }, [view, doc?.id, load]);
 
   useEffect(() => {
+    if (!highlight) return;
     markRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [highlight, doc]);
 
-  if (!highlight) {
+  if (!view) {
     return (
       <CenterMessage>
         <FileText className="h-7 w-7 text-muted-foreground" aria-hidden />
         <p className="text-sm font-medium text-foreground">No source open</p>
         <p className="max-w-xs text-xs text-muted-foreground">
-          Click a citation marker in an answer to view and highlight the exact
-          source passage here.
+          Click a document in the sidebar to read it, or a citation marker in an
+          answer to jump to the exact source passage.
         </p>
       </CenterMessage>
     );
@@ -76,7 +84,7 @@ export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
           size="sm"
           variant="secondary"
           className="mt-1"
-          onClick={() => load(highlight.documentId)}
+          onClick={() => load(view.documentId)}
         >
           Try again
         </Button>
@@ -101,8 +109,12 @@ export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
   }
 
   const text = doc.extracted_text ?? "";
-  const start = Math.max(0, Math.min(highlight.charStart, text.length));
-  const end = Math.max(start, Math.min(highlight.charEnd, text.length));
+  const start = highlight
+    ? Math.max(0, Math.min(highlight.charStart, text.length))
+    : 0;
+  const end = highlight
+    ? Math.max(start, Math.min(highlight.charEnd, text.length))
+    : 0;
 
   return (
     <div className="flex h-full flex-col bg-surface">
@@ -115,21 +127,33 @@ export function DocumentViewer({ highlight }: { highlight: Highlight | null }) {
             {doc.page_count ? `${doc.page_count} pages` : "Document"}
           </p>
         </div>
-        <span className="shrink-0 rounded-md bg-citation px-2 py-1 text-xs font-medium text-citation-foreground">
-          Cited · p. {highlight.page}
-        </span>
+        {highlight ? (
+          <span className="shrink-0 rounded-md bg-citation px-2 py-1 text-xs font-medium text-citation-foreground">
+            Cited · p. {highlight.page}
+          </span>
+        ) : (
+          <span className="shrink-0 rounded-md bg-surface-muted px-2 py-1 text-xs font-medium text-muted-foreground">
+            Source
+          </span>
+        )}
       </div>
       {text ? (
         <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-4 font-mono text-[13px] leading-relaxed text-foreground">
-          {text.slice(0, start)}
-          <span
-            key={highlight.nonce}
-            ref={markRef}
-            className="rounded bg-highlight px-0.5 text-highlight-foreground animate-highlight-pulse"
-          >
-            {text.slice(start, end)}
-          </span>
-          {text.slice(end)}
+          {highlight ? (
+            <>
+              {text.slice(0, start)}
+              <span
+                key={highlight.nonce}
+                ref={markRef}
+                className="rounded bg-highlight px-0.5 text-highlight-foreground animate-highlight-pulse"
+              >
+                {text.slice(start, end)}
+              </span>
+              {text.slice(end)}
+            </>
+          ) : (
+            text
+          )}
         </pre>
       ) : (
         <CenterMessage>

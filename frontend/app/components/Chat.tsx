@@ -4,15 +4,9 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { MessagesSquare, RotateCw, Send, Square } from "lucide-react";
 import { streamQuery, type Citation } from "@/app/lib/api";
+import type { Message } from "@/app/lib/useConversations";
 import { Button } from "@/app/components/ui/Button";
 import { useToast } from "@/app/components/ui/Toast";
-
-interface Message {
-  role: "user" | "assistant";
-  content: string;
-  citations?: Citation[];
-  error?: boolean;
-}
 
 function AnswerText({
   text,
@@ -51,8 +45,15 @@ function AnswerText({
   );
 }
 
-export function Chat({ onCite }: { onCite: (c: Citation) => void }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+export function Chat({
+  messages,
+  setMessages,
+  onCite,
+}: {
+  messages: Message[];
+  setMessages: (updater: (messages: Message[]) => Message[]) => void;
+  onCite: (c: Citation) => void;
+}) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -61,6 +62,11 @@ export function Chat({ onCite }: { onCite: (c: Citation) => void }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const toast = useToast();
   const reduceMotion = useReducedMotion();
+
+  // Abort any in-flight stream if this conversation is unmounted (switched away).
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
 
   // Auto-grow the input up to ~5 lines, then scroll internally.
   useEffect(() => {

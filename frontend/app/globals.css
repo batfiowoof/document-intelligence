@@ -25,19 +25,22 @@
   --success: #16a34a;
   --warning: #d97706;
   --danger: #dc2626;
+
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
 }
 
 .dark {
-  --background: #0b0e14;
-  --surface: #111827;
-  --surface-muted: #1a2233;
-  --border: #1f2937;
+  --background: #000000; /* pure-black app canvas */
+  --surface: #0d0d0d; /* near-black panels/sidebar/bubbles */
+  --surface-muted: #1a1a1a; /* hover / subtle fills */
+  --border: #262626; /* visible hairline on pure black */
   --foreground: #e5e7eb;
   --muted-foreground: #94a3b8;
 
   --accent: #6366f1; /* indigo-500 */
   --accent-hover: #818cf8; /* indigo-400 */
-  --accent-foreground: #0b0e14;
+  --accent-foreground: #000000;
 
   --citation: rgba(99, 102, 241, 0.18);
   --citation-foreground: #a5b4fc;
@@ -47,6 +50,9 @@
   --success: #22c55e;
   --warning: #f59e0b;
   --danger: #f87171;
+
+  --scrollbar-thumb: #2e2e2e;
+  --scrollbar-thumb-hover: #404040;
 }
 
 /* Map tokens into Tailwind's color/font system so utilities like
@@ -119,4 +125,29 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* ----- Scrollbars (themed via tokens, so they flip with .dark) ----- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
