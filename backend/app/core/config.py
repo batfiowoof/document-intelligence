@@ -39,6 +39,17 @@ class Settings(BaseSettings):
     # Retrieval
     top_k: int = 6
 
+    # Reranker (optional, cloud) — off by default so the stack stays fully local.
+    # When enabled (and a key is set), retrieval fetches a wider candidate set and
+    # reorders it with Cohere Rerank before keeping the top `top_k`. Any Cohere
+    # error falls back to vector order (see app/rag/rerank.py) — it never fails a
+    # query. `cohere_rerank_model` is configurable because model access varies by
+    # account tier.
+    rerank_enabled: bool = False
+    cohere_api_key: str = ""
+    cohere_rerank_model: str = "rerank-v4.0-pro"
+    rerank_candidates: int = 24
+
     # Storage
     # `local` keeps Phase 1 on-disk behaviour (and the plain-pgvector
     # docker-compose path); `supabase` uploads to Supabase Storage over its REST

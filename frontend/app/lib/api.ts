@@ -9,12 +9,22 @@ export interface DocumentItem {
   filename: string;
   status: "pending" | "processing" | "ready" | "failed";
   page_count: number | null;
+  progress: number;
   error: string | null;
   created_at: string;
 }
 
+/** A highlight rectangle on a PDF page, in PDF points (top-left origin). */
+export interface BBoxRect {
+  page: number;
+  rect: [number, number, number, number]; // x0, y0, x1, y1
+}
+
 export interface DocumentDetail extends DocumentItem {
   extracted_text: string | null;
+  mime: string | null;
+  /** Per-page [width, height] in PDF points; keyed by page number (PDFs only). */
+  page_dims: Record<string, [number, number]> | null;
 }
 
 export interface Citation {
@@ -27,6 +37,8 @@ export interface Citation {
   char_end: number;
   score: number;
   snippet: string;
+  /** Highlight rects over the rendered PDF; null for docx/txt / legacy chunks. */
+  bbox: BBoxRect[] | null;
 }
 
 export async function listDocuments(): Promise<DocumentItem[]> {
@@ -47,9 +59,28 @@ export async function getDocument(id: string): Promise<DocumentDetail> {
   return res.json();
 }
 
-export async function uploadDocument(file: File): Promise<DocumentItem> {
+/**
+ * Fetch the original document bytes (auth'd) and return an object URL. react-pdf
+ * needs the bytes, and the endpoint requires an auth header, so we fetch-to-blob
+ * rather than hand react-pdf a bare URL. Caller must revoke the URL when done.
+ */
+export async function getDocumentFileUrl(id: string): Promise<string> {
+  const res = await fetch(`${API_URL}/documents/${id}/file`, {
+    cache: "no-store",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to load document file");
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export async function uploadDocument(
+  file: File,
+  collectionId?: string | null,
+): Promise<DocumentItem> {
   const form = new FormData();
   form.append("file", file);
+  if (collectionId) form.append("collection_id", collectionId);
   const res = await fetch(`${API_URL}/documents`, {
     method: "POST",
     // No explicit Content-Type: the browser sets the multipart boundary itself.
@@ -57,6 +88,40 @@ export async function uploadDocument(file: File): Promise<DocumentItem> {
     body: form,
   });
   if (!res.ok) throw new Error("Upload failed");
+  return res.json();
+}
+
+/** Re-ingest a failed document (server reuses the stored bytes). */
+export async function retryDocument(id: string): Promise<void> {
+  const res = await fetch(`${API_URL}/documents/${id}/retry`, {
+    method: "POST",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Retry failed");
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export async function listCollections(): Promise<Collection[]> {
+  const res = await fetch(`${API_URL}/collections`, {
+    cache: "no-store",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to list collections");
+  return res.json();
+}
+
+export async function createCollection(name: string): Promise<Collection> {
+  const res = await fetch(`${API_URL}/collections`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error("Failed to create collection");
   return res.json();
 }
 
@@ -74,11 +139,15 @@ export async function streamQuery(
   question: string,
   handlers: StreamHandlers,
   signal?: AbortSignal,
+  collectionId?: string | null,
 ): Promise<void> {
   const res = await fetch(`${API_URL}/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({
+      question,
+      ...(collectionId ? { collection_id: collectionId } : {}),
+    }),
     signal,
   });
   if (!res.body) throw new Error("No response stream");

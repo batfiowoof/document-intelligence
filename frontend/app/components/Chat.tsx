@@ -49,10 +49,12 @@ export function Chat({
   messages,
   setMessages,
   onCite,
+  collectionId,
 }: {
   messages: Message[];
   setMessages: (updater: (messages: Message[]) => Message[]) => void;
   onCite: (c: Citation) => void;
+  collectionId?: string | null;
 }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -106,6 +108,7 @@ export function Chat({
           onDone: () => setBusy(false),
         },
         ctrl.signal,
+        collectionId,
       );
     } catch {
       setBusy(false);

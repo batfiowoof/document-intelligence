@@ -5,6 +5,7 @@ WHERE clauses below are kept as defense-in-depth, but RLS is the real boundary.
 """
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
@@ -67,7 +68,7 @@ async def list_documents(org_id: str) -> list[dict[str, Any]]:
     async with org_connection(org_id) as conn:
         rows = await conn.fetch(
             """
-            SELECT id, collection_id, filename, status, page_count, error, created_at
+            SELECT id, collection_id, filename, status, page_count, progress, error, created_at
             FROM documents WHERE org_id = $1 ORDER BY created_at DESC
             """,
             org_id,
@@ -79,14 +80,20 @@ async def get_document(org_id: str, document_id: str) -> dict[str, Any] | None:
     async with org_connection(org_id) as conn:
         row = await conn.fetchrow(
             """
-            SELECT id, collection_id, filename, status, page_count, error,
-                   extracted_text, created_at
+            SELECT id, collection_id, filename, mime, status, page_count, progress,
+                   error, extracted_text, page_dims, storage_path, created_at
             FROM documents WHERE org_id = $1 AND id = $2
             """,
             org_id,
             document_id,
         )
-    return dict(row) if row else None
+    if not row:
+        return None
+    doc = dict(row)
+    # page_dims is stored as jsonb; asyncpg returns it as a JSON string.
+    if isinstance(doc.get("page_dims"), str):
+        doc["page_dims"] = json.loads(doc["page_dims"])
+    return doc
 
 
 async def set_document_status(
@@ -97,6 +104,8 @@ async def set_document_status(
     error: str | None = None,
     page_count: int | None = None,
     extracted_text: str | None = None,
+    page_dims: dict[int, Any] | None = None,
+    progress: int | None = None,
 ) -> None:
     # org_id is required so the UPDATE is visible under RLS: without the matching
     # app.org_id GUC the row is invisible and the UPDATE would silently no-op.
@@ -107,7 +116,9 @@ async def set_document_status(
             SET status = $2,
                 error = COALESCE($3, error),
                 page_count = COALESCE($4, page_count),
-                extracted_text = COALESCE($5, extracted_text)
+                extracted_text = COALESCE($5, extracted_text),
+                page_dims = COALESCE($6::jsonb, page_dims),
+                progress = COALESCE($7, progress)
             WHERE id = $1
             """,
             document_id,
@@ -115,7 +126,38 @@ async def set_document_status(
             error,
             page_count,
             extracted_text,
+            json.dumps(page_dims) if page_dims is not None else None,
+            progress,
         )
+
+
+async def update_progress(org_id: str, document_id: str, progress: int) -> None:
+    """Lightweight progress-only update used during the embed loop."""
+    async with org_connection(org_id) as conn:
+        await conn.execute(
+            "UPDATE documents SET progress = $2 WHERE id = $1",
+            document_id,
+            progress,
+        )
+
+
+async def requeue_document(org_id: str, document_id: str) -> bool:
+    """Reset a *failed* document so it can be re-ingested. Returns True if reset.
+
+    Guarded to status='failed' so an in-flight (processing) doc is never disturbed.
+    The caller re-enqueues the ingest job after this returns True.
+    """
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE documents
+            SET status = 'pending', error = NULL, progress = 0
+            WHERE id = $1 AND status = 'failed'
+            RETURNING id
+            """,
+            document_id,
+        )
+    return row is not None
 
 
 # ---------- Chunks ----------
@@ -137,6 +179,8 @@ async def insert_chunks(
             c["char_end"],
             c["content"],
             np.array(emb, dtype=np.float32),
+            # bbox highlight rects (PDFs); NULL for docx/txt / no geometry.
+            json.dumps(c["bbox"]) if c.get("bbox") else None,
         )
         for c, emb in zip(chunks, embeddings)
     ]
@@ -144,8 +188,8 @@ async def insert_chunks(
         await conn.executemany(
             """
             INSERT INTO chunks
-                (id, document_id, org_id, ordinal, page, char_start, char_end, content, embedding)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                (id, document_id, org_id, ordinal, page, char_start, char_end, content, embedding, bbox)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
             """,
             records,
         )
@@ -164,7 +208,7 @@ async def search_chunks(
             rows = await conn.fetch(
                 """
                 SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-                       c.content, d.filename,
+                       c.content, c.bbox, d.filename,
                        1 - (c.embedding <=> $2) AS score
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
@@ -181,7 +225,7 @@ async def search_chunks(
             rows = await conn.fetch(
                 """
                 SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-                       c.content, d.filename,
+                       c.content, c.bbox, d.filename,
                        1 - (c.embedding <=> $2) AS score
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
@@ -193,4 +237,11 @@ async def search_chunks(
                 vec,
                 top_k,
             )
-    return [dict(r) for r in rows]
+    results = []
+    for r in rows:
+        d = dict(r)
+        # bbox is jsonb; asyncpg returns it as a JSON string (or None).
+        if isinstance(d.get("bbox"), str):
+            d["bbox"] = json.loads(d["bbox"])
+        results.append(d)
+    return results

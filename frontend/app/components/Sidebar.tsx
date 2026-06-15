@@ -8,10 +8,21 @@ import {
   Loader2,
   LogOut,
   MessageSquarePlus,
+  Plus,
+  RotateCcw,
   Trash2,
   UploadCloud,
+  X,
 } from "lucide-react";
-import { listDocuments, uploadDocument, type DocumentItem } from "@/app/lib/api";
+import {
+  createCollection,
+  listCollections,
+  listDocuments,
+  retryDocument,
+  uploadDocument,
+  type Collection,
+  type DocumentItem,
+} from "@/app/lib/api";
 import { ThemeToggle } from "@/app/components/ThemeToggle";
 import { useAuth } from "@/app/components/AuthProvider";
 import { Skeleton } from "@/app/components/ui/Skeleton";
@@ -31,6 +42,8 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onOpenDocument: (id: string) => void;
   activeDocumentId?: string;
+  activeCollectionId: string | null;
+  onSelectCollection: (id: string | null) => void;
 }
 
 const ACCEPT = ".pdf,.docx,.txt";
@@ -54,10 +67,27 @@ function StatusLine({ doc }: { doc: DocumentItem }) {
       </span>
     );
   }
+  const processing = doc.status === "processing";
   return (
-    <span className="flex items-center gap-1 text-xs text-warning">
-      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
-      {doc.status === "processing" ? "Processing…" : "Pending…"}
+    <span className="block">
+      <span className="flex items-center gap-1 text-xs text-warning">
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+        {processing ? `Processing… ${doc.progress}%` : "Pending…"}
+      </span>
+      {processing && (
+        <span
+          className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-surface-muted"
+          role="progressbar"
+          aria-valuenow={doc.progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <span
+            className="block h-full rounded-full bg-accent transition-[width] duration-300"
+            style={{ width: `${doc.progress}%` }}
+          />
+        </span>
+      )}
     </span>
   );
 }
@@ -70,14 +100,24 @@ export function Sidebar({
   onDeleteConversation,
   onOpenDocument,
   activeDocumentId,
+  activeCollectionId,
+  onSelectCollection,
 }: SidebarProps) {
   const [docs, setDocs] = useState<DocumentItem[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const { user, signOut } = useAuth();
+
+  // Only show documents in the active collection (null = all documents).
+  const visibleDocs = activeCollectionId
+    ? docs.filter((d) => d.collection_id === activeCollectionId)
+    : docs;
 
   async function refresh() {
     try {
@@ -89,12 +129,35 @@ export function Sidebar({
     }
   }
 
+  async function refreshCollections() {
+    try {
+      setCollections(await listCollections());
+    } catch {
+      /* best-effort */
+    }
+  }
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial + polled document fetch
     refresh();
+    refreshCollections();
     const t = setInterval(refresh, 2500);
     return () => clearInterval(t);
   }, []);
+
+  async function submitCollection() {
+    const name = newName.trim();
+    if (!name) return;
+    try {
+      const created = await createCollection(name);
+      await refreshCollections();
+      onSelectCollection(created.id);
+      setNewName("");
+      setCreating(false);
+    } catch {
+      toast({ message: "Couldn't create collection.", variant: "error" });
+    }
+  }
 
   async function upload(file: File) {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -114,7 +177,7 @@ export function Sidebar({
     }
     setUploading(true);
     try {
-      await uploadDocument(file);
+      await uploadDocument(file, activeCollectionId);
       toast({ message: `Uploading "${file.name}"…`, variant: "success" });
       await refresh();
     } catch {
@@ -125,6 +188,16 @@ export function Sidebar({
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  async function onRetry(id: string) {
+    try {
+      await retryDocument(id);
+      toast({ message: "Re-ingesting document…", variant: "success" });
+      await refresh();
+    } catch {
+      toast({ message: "Retry failed. Is the backend running?", variant: "error" });
     }
   }
 
@@ -210,6 +283,70 @@ export function Sidebar({
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Documents
           </h2>
+
+          {/* Collection selector — scopes uploads, the list, and queries. */}
+          {creating ? (
+            <div className="mb-2 flex items-center gap-1.5">
+              <input
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitCollection();
+                  if (e.key === "Escape") {
+                    setCreating(false);
+                    setNewName("");
+                  }
+                }}
+                placeholder="Collection name"
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              />
+              <button
+                type="button"
+                onClick={submitCollection}
+                className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreating(false);
+                  setNewName("");
+                }}
+                aria-label="Cancel new collection"
+                className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </div>
+          ) : (
+            <div className="mb-2 flex items-center gap-1.5">
+              <select
+                value={activeCollectionId ?? ""}
+                onChange={(e) => onSelectCollection(e.target.value || null)}
+                aria-label="Active collection"
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <option value="">All documents</option>
+                {collections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                aria-label="New collection"
+                title="New collection"
+                className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+          )}
+
           <input
             ref={fileRef}
             type="file"
@@ -257,23 +394,25 @@ export function Sidebar({
                 <Skeleton key={i} className="h-12 w-full" />
               ))}
             </div>
-          ) : docs.length === 0 ? (
+          ) : visibleDocs.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <FileText className="h-6 w-6 text-muted-foreground" aria-hidden />
               <p className="text-sm font-medium text-foreground">
-                No documents yet
+                {activeCollectionId ? "No documents here" : "No documents yet"}
               </p>
               <p className="text-xs text-muted-foreground">
-                Upload a PDF, DOCX, or TXT file to start asking questions.
+                {activeCollectionId
+                  ? "Upload a file while this collection is selected to add it here."
+                  : "Upload a PDF, DOCX, or TXT file to start asking questions."}
               </p>
             </div>
           ) : (
             <ul className="space-y-0.5">
-              {docs.map((d) => {
+              {visibleDocs.map((d) => {
                 const ready = d.status === "ready";
                 const isActive = d.id === activeDocumentId;
                 return (
-                  <li key={d.id}>
+                  <li key={d.id} className="group relative">
                     <button
                       type="button"
                       onClick={() => ready && onOpenDocument(d.id)}
@@ -300,6 +439,18 @@ export function Sidebar({
                         <StatusLine doc={d} />
                       </div>
                     </button>
+                    {d.status === "failed" && (
+                      <button
+                        type="button"
+                        onClick={() => onRetry(d.id)}
+                        aria-label={`Retry ingestion: ${d.filename}`}
+                        title="Retry ingestion"
+                        className="absolute right-1 top-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                        Retry
+                      </button>
+                    )}
                   </li>
                 );
               })}

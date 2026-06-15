@@ -27,8 +27,10 @@ chunk metadata → highlight`
 The LLM **only emits inline `[n]` markers** referencing numbered context chunks.
 It never produces character offsets, quotes, page numbers, or filenames — those
 are computed at **ingestion time** and stored on each `chunks` row
-(`page`, `char_start`, `char_end` into `documents.extracted_text`). The frontend
-resolves each `[n]` against that stored metadata to highlight.
+(`page`, `char_start`, `char_end` into `documents.extracted_text`, plus optional
+`bbox` rects for PDFs). The frontend resolves each `[n]` against that stored
+metadata to highlight — char ranges over the text view, or bbox rects over the
+rendered PDF (Phase 2, step 5).
 
 Why: a local 7–14B model hallucinates offsets, and JSON-schema structured output
 can't be parsed until complete — which breaks token streaming. Inline markers
@@ -170,6 +172,35 @@ docker compose up --build      # db + redis + backend(:8000) + worker + frontend
 
 Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
 
+The plain `docker-compose.yml` above is **login-free** (its own pgvector DB,
+`AUTH_REQUIRED=false`) — it has no auth server.
+
+## Running with auth on (one command)
+
+`docker-compose.yml` can't do auth (no GoTrue). To run the full stack **with
+login**, use the wrapper, which puts the local Supabase CLI (DB + GoTrue,
+ES256/JWKS — the prod signing path) under the app containers:
+
+```powershell
+ollama serve                 # host, GPU — with bge-m3 + qwen2.5:3b pulled
+./dev-up.ps1                 # supabase start + db reset + docker compose up (auth)
+# ... work at http://localhost:3000 (login required) ...
+./dev-down.ps1               # stop app containers + supabase   (-Volumes wipes uploads)
+```
+
+- `dev-up.ps1` starts a **slimmed** Supabase (keeps Postgres + GoTrue; drops
+  storage/studio/realtime/etc. — storage-api is flaky on Windows, so storage is
+  local-disk here), runs `supabase db reset` (applies `0001..0005` + the signup
+  trigger), reads the anon key from `supabase status`, then brings up
+  `docker-compose.dev-supabase.yml`.
+- `docker-compose.dev-supabase.yml` runs **only** the app services (redis +
+  backend + worker + frontend) pointed at the host Supabase via
+  `host.docker.internal` (DB `:54322`, JWKS `:54321`), with `AUTH_REQUIRED=true`
+  and `STORAGE_BACKEND=local`. The frontend image bakes
+  `NEXT_PUBLIC_SUPABASE_URL`/`_ANON_KEY`/`_AUTH_REQUIRED` so the login gate is on.
+- Sign up (email auto-confirmed locally) → the trigger creates a personal org and
+  stamps `org_id` into the JWT → every request is org-scoped by RLS.
+
 ## Phase 1 (current) vs Phase 2
 
 - **Phase 1 (built):** local-disk file storage, dev-org fallback auth, char-range
@@ -179,9 +210,12 @@ Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
   — `0002_rls.sql` + `database.org_connection` + `tests/test_rls_isolation.py`);
   Supabase Storage + Auth (**done**, local — `backend/app/core/storage.py` with
   `STORAGE_BACKEND`, `0003_auth.sql` signup trigger → `org_id` JWT claim,
-  `AuthProvider`/login gate, `AUTH_REQUIRED` to make the JWT mandatory); still
-  planned: Cohere reranker, PDF coordinate (bbox) highlighting over the rendered
-  PDF, and prod Redis (Upstash) + hosting.
+  `AuthProvider`/login gate, `AUTH_REQUIRED` to make the JWT mandatory);
+  **Cohere reranker** (**done**, local/opt-in — `backend/app/rag/rerank.py`,
+  off by default, falls back to vector order on any error); **PDF coordinate
+  (bbox) highlighting** over the rendered PDF (**done**, local —
+  `0004_pdf_bbox.sql` + single-pass parser bboxes + `react-pdf` viewer); still
+  planned: prod Redis (Upstash) + hosting.
 
 ## Key files
 
@@ -191,12 +225,17 @@ Override any backend setting via a root `.env` (e.g. `LLM_MODEL`, `TOP_K`).
 - `backend/app/core/storage.py` — pluggable object storage (local disk | Supabase)
 - `backend/app/core/auth.py` — org_id from JWT `app_metadata` (mandatory if `AUTH_REQUIRED`)
 - `backend/app/rag/{retrieval,prompt}.py` — top-k search + cited-answer prompt
+- `backend/app/rag/rerank.py` — optional Cohere Rerank (opt-in, graceful fallback)
+- `backend/app/rag/highlight.py` — narrows a citation to its most relevant sentence
 - `backend/app/api/query.py` — SSE streaming endpoint
 - `backend/app/db/queries.py` — org-scoped data access (incl. vector search)
 - `backend/app/db/database.py` — asyncpg pool + `org_connection` (sets RLS GUC)
 - `supabase/migrations/0001_init.sql` — schema, HNSW index, dev seed
 - `supabase/migrations/0002_rls.sql` — `app_user` role + RLS policies (Phase 2)
 - `supabase/migrations/0003_auth.sql` — signup trigger → org + `org_id` JWT claim
+- `supabase/migrations/0004_pdf_bbox.sql` — `chunks.bbox` + `documents.page_dims` (Phase 2)
+- `supabase/migrations/0005_ingestion_progress.sql` — `documents.progress` (0–100)
+- `frontend/app/components/PdfView.tsx` — react-pdf viewer + bbox highlight overlay
 - `backend/tests/test_rls_isolation.py` — tenant-isolation tests (run as `app_user`)
 - `frontend/app/lib/supabase.ts` — browser Auth client + `authHeaders()`
 - `frontend/app/components/{AuthProvider,AuthGate}.tsx` — session context + login gate

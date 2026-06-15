@@ -33,6 +33,8 @@ def _citation(marker: int, c: dict) -> dict:
         "char_end": c["char_end"],
         "score": float(c["score"]),
         "snippet": c["content"][:240],
+        # Highlight rects for the rendered PDF; null for docx/txt / legacy chunks.
+        "bbox": c.get("bbox"),
     }
 
 

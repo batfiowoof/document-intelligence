@@ -4,6 +4,7 @@ import uuid
 
 from arq import ArqRedis
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 
 from app.core.auth import get_org_id
 from app.core.storage import storage
@@ -27,7 +28,55 @@ async def get_document(document_id: str, org_id: str = Depends(get_org_id)):
     doc = await queries.get_document(org_id, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    # storage_path is an internal object key; the frontend reads bytes via
+    # GET /documents/{id}/file, so don't expose it.
+    doc.pop("storage_path", None)
     return doc
+
+
+@router.get("/{document_id}/file")
+async def get_document_file(document_id: str, org_id: str = Depends(get_org_id)):
+    """Stream the original uploaded bytes (used by the PDF viewer).
+
+    RLS-scoped via get_document: a doc in another org is invisible -> 404.
+    """
+    doc = await queries.get_document(org_id, document_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    data = await storage.download(doc["storage_path"])
+    return Response(
+        content=data,
+        media_type=doc.get("mime") or "application/octet-stream",
+    )
+
+
+@router.post("/{document_id}/retry")
+async def retry_document(
+    document_id: str,
+    org_id: str = Depends(get_org_id),
+    arq: ArqRedis = Depends(get_arq),
+):
+    """Re-ingest a failed document (the uploaded bytes are still in storage).
+
+    Only `failed` documents are requeued; the original storage_path/mime/filename
+    are reused, so the worker re-reads the same object.
+    """
+    doc = await queries.get_document(org_id, document_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if not await queries.requeue_document(org_id, document_id):
+        raise HTTPException(
+            status_code=409, detail="Only failed documents can be retried"
+        )
+    await arq.enqueue_job(
+        "ingest",
+        org_id,
+        document_id,
+        doc["storage_path"],
+        doc.get("mime") or "",
+        doc["filename"],
+    )
+    return {"status": "pending"}
 
 
 @router.post("")

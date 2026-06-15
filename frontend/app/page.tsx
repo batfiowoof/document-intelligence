@@ -22,6 +22,9 @@ const MAX_RATIO = 0.8;
 
 export default function Home() {
   const [source, setSource] = useState<SourceView | null>(null);
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(
+    null,
+  );
   const [tab, setTab] = useState<Tab>("chat");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [ratio, setRatio] = useState(0.5);
@@ -82,6 +85,7 @@ export default function Home() {
         charStart: c.char_start,
         charEnd: c.char_end,
         page: c.page,
+        bbox: c.bbox,
         nonce: Date.now(),
       },
     });
@@ -110,6 +114,8 @@ export default function Home() {
     onDeleteConversation: deleteConversation,
     onOpenDocument: openDocument,
     activeDocumentId: source?.documentId,
+    activeCollectionId,
+    onSelectCollection: setActiveCollectionId,
   };
 
   return (
@@ -151,6 +157,7 @@ export default function Home() {
           messages={active?.messages ?? []}
           setMessages={setActiveMessages}
           onCite={onCite}
+          collectionId={activeCollectionId}
         />
       </section>
 

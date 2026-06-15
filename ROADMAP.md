@@ -61,16 +61,38 @@ Still pending for prod: hosting (step 6) and migrating the Supabase-CLI-free
 docker-compose DB to the full Supabase stack (it still runs plain pgvector with
 `STORAGE_BACKEND=local` + `AUTH_REQUIRED=false`).
 
-### 4. Cohere reranker
-Insert a rerank step between retrieval and synthesis in `app/rag/retrieval.py`:
-fetch a wider top-k from pgvector, rerank with **Cohere Rerank**, keep the best
-N before building the prompt. Config: `COHERE_API_KEY`, gated by a flag.
+### 4. Cohere reranker — ✅ done (local, opt-in)
+A rerank step sits between retrieval and synthesis, **off by default** so the
+stack stays fully local:
+- `app/rag/rerank.py` calls **Cohere Rerank v2** over `httpx` (no vendor SDK,
+  matching the convention). `app/rag/retrieval.py` fetches `RERANK_CANDIDATES`
+  (default 24) from pgvector when enabled, reranks, and keeps the top `TOP_K`.
+- Config: `RERANK_ENABLED`, `COHERE_API_KEY`, `COHERE_RERANK_MODEL`
+  (`rerank-v4.0-pro`; configurable since access varies by account tier),
+  `RERANK_CANDIDATES`.
+- **Graceful degradation** is load-bearing: any Cohere error (empty/bad key,
+  timeout, non-2xx) logs a warning and falls back to vector order — it never
+  fails a query. The `[n]` marker protocol is unchanged; rerank only reorders
+  which chunks enter context.
 
-### 5. PDF coordinate highlighting
-Phase 1 highlights character ranges in extracted text. For PDFs, also capture
-`page` + bounding-box at parse time (pymupdf `page.get_text("dict")` gives spans
-with bboxes) and highlight over the **rendered PDF** in the viewer instead of the
-plain-text view. Store bbox alongside `char_start/char_end` on `chunks`.
+### 5. PDF coordinate highlighting — ✅ done (local)
+Phase 1 highlighted character ranges in extracted text. PDFs now also highlight
+the exact region over the **rendered PDF**:
+- `app/ingestion/parser.py` builds `extracted_text` **and** per-span bboxes in a
+  single pass over `page.get_text("dict")` — they must share one iteration or the
+  char offsets won't line up with the boxes. `app/ingestion/chunker.py` maps each
+  chunk's char range onto those spans, merging per line into highlight rects.
+- New nullable columns (`supabase/migrations/0004_pdf_bbox.sql`): `chunks.bbox`
+  (jsonb rects) and `documents.page_dims` (per-page point dimensions). Additive —
+  **no re-embedding**; docx/txt and PDFs ingested before this keep the text path.
+- `GET /documents/{id}/file` streams the original bytes (RLS-scoped). The
+  frontend uses **react-pdf** in `app/components/PdfView.tsx` (loaded client-only
+  via `next/dynamic`), fetching the file as an auth'd blob URL and overlaying
+  highlight rects (PyMuPDF top-left points → `point * scale`). `DocumentViewer`
+  branches: PDF+bbox → rendered overlay, else → the existing text highlight.
+- Known limitation: the point→pixel transform assumes no page `/Rotate` and a
+  cropbox at the origin (the common case). Rotated/offset-cropbox PDFs would need
+  the rotation + cropbox offset folded into the transform.
 
 ### 6. Deploy
 Vercel (frontend) · Railway/Fly.io (FastAPI + ARQ worker as containers) ·
@@ -78,14 +100,24 @@ Supabase (DB/storage/auth) · Upstash (Redis).
 
 ## Smaller follow-ups
 
-- **Citation granularity.** Chunks are 900 chars, so a highlight covers ~that
-  span. Tighten by reducing chunk size or recording sentence-level offsets
-  within a chunk so a citation highlights the specific sentence, not the block.
-- **Ingestion progress.** Surface per-stage status (parsing / embedding / done)
-  and a progress percentage, not just `pending → processing → ready`.
-- **Collections UI.** Backend supports collections; the frontend doesn't expose
-  creating/selecting them or scoping a query to one yet.
-- **Larger local LLM.** Default is `qwen2.5:3b` because the dev GPU is 8 GB
-  (~4.3 GB usable for weights). On bigger hardware set `LLM_MODEL=qwen2.5:7b`
-  or `qwen2.5:14b` — single env var, no code change.
-- **Error retries.** Failed ingestions are terminal; add a retry/requeue path.
+- **Citation granularity — ✅ done.** A query-time step (`app/rag/highlight.py`)
+  narrows each citation to the chunk sentence with the most lexical overlap with
+  the question, tightening `char_start/char_end` and (for PDFs) the bbox rects +
+  page. Highlight-only: the chunk `content` fed to the LLM is unchanged, and the
+  `[n]` marker protocol is untouched. Falls back to chunk granularity on no
+  overlap. The chunker now stores the **stripped** char range so `content`
+  maps 1:1 to `extracted_text[char_start:char_end]`, and each bbox rect carries
+  the `cs/ce` it covers so rects can be filtered to the sentence.
+- **Ingestion progress — ✅ done.** `documents.progress` (0–100,
+  `0005_ingestion_progress.sql`) is updated by the worker across parse → embed
+  (per-batch) → store → ready; the sidebar shows a progress bar + `Processing… N%`.
+- **Collections UI — ✅ done.** The sidebar has a collection selector + inline
+  create; the active collection scopes uploads (`collection_id`), the query
+  (`/query` `collection_id`), and client-side-filters the document list. Backend
+  was already in place (`api/collections.py`).
+- **Larger local LLM — ✅ already supported.** `LLM_MODEL` is a config var; set
+  `qwen2.5:7b`/`14b` on bigger hardware — single env var, no code change. Default
+  stays `qwen2.5:3b` for the 8 GB dev GPU.
+- **Error retries — ✅ done.** `POST /documents/{id}/retry` requeues a *failed*
+  document (reuses the stored bytes via `storage_path`), resetting it to
+  `pending`; the sidebar shows a **Retry** button on failed docs.

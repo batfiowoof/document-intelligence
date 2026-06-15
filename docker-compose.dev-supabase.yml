@@ -1,0 +1,98 @@
+# Document Intelligence — app services for the AUTH-ON dev flow.
+#
+# Unlike the all-in-one docker-compose.yml (which runs its own plain-pgvector DB
+# and is login-free), this file runs ONLY the app services and points them at a
+# local Supabase started by the CLI on the host — which provides the DB *and*
+# GoTrue auth (ES256 tokens verified via JWKS, the same path as prod).
+#
+# Don't run this by hand — use ./dev-up.ps1, which:
+#   1. starts the (slimmed) local Supabase stack,   2. runs `supabase db reset`,
+#   3. exports SUPABASE_ANON_KEY,                    4. `docker compose -f THIS up`.
+#
+# The DB (54322) and auth gateway (54321) live on the host, reached from the
+# containers via host.docker.internal (Docker Desktop maps it to the host).
+# Storage is local-disk (the slimmed Supabase stack omits storage-api), so the
+# backend and worker share the backend-storage volume.
+
+x-backend-env: &backend-env
+  # app_user (created by 0002_rls.sql during `supabase db reset`) so RLS applies.
+  DATABASE_URL: postgresql://app_user:app_user@host.docker.internal:54322/postgres
+  ADMIN_DATABASE_URL: postgresql://postgres:postgres@host.docker.internal:54322/postgres
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
+  EMBED_DIM: ${EMBED_DIM:-1024}
+  LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+  LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
+  TOP_K: ${TOP_K:-6}
+  REDIS_URL: redis://redis:6379
+  STORAGE_BACKEND: local
+  STORAGE_DIR: /app/_storage
+  # Auth ON: every request needs a valid Supabase token. The backend verifies the
+  # ES256 user token via the JWKS endpoint at SUPABASE_URL/auth/v1/.well-known/...
+  AUTH_REQUIRED: "true"
+  SUPABASE_URL: http://host.docker.internal:54321
+  # Optional Cohere reranker (off by default — keeps the stack local).
+  RERANK_ENABLED: ${RERANK_ENABLED:-false}
+  COHERE_API_KEY: ${COHERE_API_KEY:-}
+  COHERE_RERANK_MODEL: ${COHERE_RERANK_MODEL:-rerank-v4.0-pro}
+  RERANK_CANDIDATES: ${RERANK_CANDIDATES:-24}
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    image: document-intelligence-backend
+    environment: *backend-env
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend-storage:/app/_storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    image: document-intelligence-backend
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment: *backend-env
+    volumes:
+      - backend-storage:/app/_storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # All browser-facing; baked into the client bundle at build time.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://localhost:54321}
+        # Exported by dev-up.ps1 from `supabase status`.
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+        NEXT_PUBLIC_AUTH_REQUIRED: "true"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  backend-storage:

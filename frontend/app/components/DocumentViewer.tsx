@@ -1,17 +1,37 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { AlertTriangle, FileText } from "lucide-react";
-import { getDocument, type DocumentDetail } from "@/app/lib/api";
+import {
+  getDocument,
+  getDocumentFileUrl,
+  type BBoxRect,
+  type DocumentDetail,
+} from "@/app/lib/api";
 import { Button } from "@/app/components/ui/Button";
 import { Skeleton } from "@/app/components/ui/Skeleton";
+
+// react-pdf/pdf.js are browser-only — load the viewer on the client only.
+const PdfView = dynamic(
+  () => import("@/app/components/PdfView").then((m) => m.PdfView),
+  { ssr: false },
+);
 
 export interface Highlight {
   charStart: number;
   charEnd: number;
   page: number;
+  // Highlight rects over the rendered PDF (PDFs only); null falls back to text.
+  bbox: BBoxRect[] | null;
   // bumped each click so repeated clicks on the same citation re-scroll + re-pulse
   nonce: number;
+}
+
+function isPdfDoc(doc: DocumentDetail): boolean {
+  return (
+    doc.mime === "application/pdf" || doc.filename.toLowerCase().endsWith(".pdf")
+  );
 }
 
 export interface SourceView {
@@ -32,6 +52,7 @@ export function DocumentViewer({ view }: { view: SourceView | null }) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
   const markRef = useRef<HTMLSpanElement>(null);
 
   const highlight = view?.highlight ?? null;
@@ -56,6 +77,29 @@ export function DocumentViewer({ view }: { view: SourceView | null }) {
     if (!highlight) return;
     markRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [highlight, doc]);
+
+  // For PDFs, fetch the original bytes as an object URL for react-pdf. The cleanup
+  // revokes the URL and clears state when the document changes or the viewer
+  // unmounts — which also resets fileUrl when switching to a non-PDF doc.
+  useEffect(() => {
+    if (!doc || !isPdfDoc(doc)) return;
+    let url: string | null = null;
+    let cancelled = false;
+    getDocumentFileUrl(doc.id)
+      .then((u) => {
+        url = u;
+        if (cancelled) URL.revokeObjectURL(u);
+        else setFileUrl(u);
+      })
+      .catch(() => {
+        if (!cancelled) setError(true);
+      });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+      setFileUrl(null);
+    };
+  }, [doc]);
 
   if (!view) {
     return (
@@ -108,6 +152,7 @@ export function DocumentViewer({ view }: { view: SourceView | null }) {
     );
   }
 
+  const pdf = isPdfDoc(doc);
   const text = doc.extracted_text ?? "";
   const start = highlight
     ? Math.max(0, Math.min(highlight.charStart, text.length))
@@ -137,7 +182,29 @@ export function DocumentViewer({ view }: { view: SourceView | null }) {
           </span>
         )}
       </div>
-      {text ? (
+      {pdf ? (
+        fileUrl ? (
+          <PdfView
+            fileUrl={fileUrl}
+            pageDims={doc.page_dims}
+            highlight={
+              highlight
+                ? {
+                    page: highlight.page,
+                    bbox: highlight.bbox,
+                    nonce: highlight.nonce,
+                  }
+                : null
+            }
+          />
+        ) : (
+          <div className="flex-1 space-y-2 p-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <Skeleton key={i} className="h-3 w-full" />
+            ))}
+          </div>
+        )
+      ) : text ? (
         <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-4 font-mono text-[13px] leading-relaxed text-foreground">
           {highlight ? (
             <>
