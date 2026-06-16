@@ -43,7 +43,11 @@ def _sentences(content: str) -> list[tuple[int, str]]:
 
 
 def narrow_to_sentence(question: str, chunk: dict[str, Any]) -> None:
-    """Tighten `chunk`'s citation range to its most question-relevant sentence.
+    """Tighten `chunk`'s citation range to the question-relevant *phrase*.
+
+    Picks the most relevant sentence (lexical overlap), then narrows to the span
+    from the first to the last matching keyword inside it — so the highlight hugs
+    the matching portion, not the whole sentence/block.
 
     Mutates `chunk` in place: `char_start`, `char_end`, `bbox`, and `page`. No-op
     (leaves chunk granularity) when there's no lexical overlap or only one
@@ -70,16 +74,40 @@ def narrow_to_sentence(question: str, chunk: dict[str, Any]) -> None:
     if best_score == 0:
         return  # nothing relevant — keep the whole-chunk highlight
 
-    abs_cs = chunk["char_start"] + best_offset
-    abs_ce = abs_cs + len(best_text)
+    # Narrow within the sentence to the matching portion: first matched keyword
+    # start -> last matched keyword end. Falls back to the whole sentence.
+    matches = [m for m in _WORD_RE.finditer(best_text) if m.group().lower() in q_words]
+    if matches:
+        phrase_start, phrase_end = matches[0].start(), matches[-1].end()
+    else:
+        phrase_start, phrase_end = 0, len(best_text)
+
+    abs_cs = chunk["char_start"] + best_offset + phrase_start
+    abs_ce = chunk["char_start"] + best_offset + phrase_end
     chunk["char_start"] = abs_cs
     chunk["char_end"] = abs_ce
 
-    # Keep only the bbox rects that intersect the narrowed range; update the page
-    # to wherever the sentence actually sits (a chunk can straddle a page break).
+    # Clip the stored (per-line) bbox rects to the narrowed range. Each rect covers
+    # chars [cs, ce] across x-range [x0, x1]; map the char overlap to an x sub-range
+    # by linear interpolation so the box hugs the cited words, not the whole line
+    # (exact for monospace, ~a few px off for proportional fonts). Multi-line
+    # phrases left-clip the first line and right-clip the last; middle lines stay.
     rects = chunk.get("bbox")
     if rects:
-        kept = [r for r in rects if r["ce"] > abs_cs and r["cs"] < abs_ce]
-        if kept:
-            chunk["bbox"] = kept
-            chunk["page"] = kept[0]["page"]
+        clipped: list[dict[str, Any]] = []
+        for r in rects:
+            cs, ce = r["cs"], r["ce"]
+            a, b = max(cs, abs_cs), min(ce, abs_ce)
+            if b <= a:
+                continue
+            x0, y0, x1, y1 = r["rect"]
+            span = ce - cs
+            if span > 0:
+                nx0 = x0 + (a - cs) / span * (x1 - x0)
+                nx1 = x0 + (b - cs) / span * (x1 - x0)
+            else:
+                nx0, nx1 = x0, x1
+            clipped.append({"page": r["page"], "rect": [nx0, y0, nx1, y1]})
+        if clipped:
+            chunk["bbox"] = clipped
+            chunk["page"] = clipped[0]["page"]

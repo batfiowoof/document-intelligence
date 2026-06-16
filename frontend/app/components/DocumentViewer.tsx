@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { AlertTriangle, FileText } from "lucide-react";
+import { AlertTriangle, FileText, X } from "lucide-react";
 import {
   getDocument,
   getDocumentFileUrl,
@@ -10,6 +10,7 @@ import {
   type DocumentDetail,
 } from "@/app/lib/api";
 import { Button } from "@/app/components/ui/Button";
+import { IconButton } from "@/app/components/ui/IconButton";
 import { Skeleton } from "@/app/components/ui/Skeleton";
 
 // react-pdf/pdf.js are browser-only — load the viewer on the client only.
@@ -48,7 +49,13 @@ function CenterMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function DocumentViewer({ view }: { view: SourceView | null }) {
+export function DocumentViewer({
+  view,
+  onClose,
+}: {
+  view: SourceView | null;
+  onClose?: () => void;
+}) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -172,15 +179,26 @@ export function DocumentViewer({ view }: { view: SourceView | null }) {
             {doc.page_count ? `${doc.page_count} pages` : "Document"}
           </p>
         </div>
-        {highlight ? (
-          <span className="shrink-0 rounded-md bg-citation px-2 py-1 text-xs font-medium text-citation-foreground">
-            Cited · p. {highlight.page}
-          </span>
-        ) : (
-          <span className="shrink-0 rounded-md bg-surface-muted px-2 py-1 text-xs font-medium text-muted-foreground">
-            Source
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {highlight ? (
+            <span className="rounded-md bg-citation px-2 py-1 text-xs font-medium text-citation-foreground">
+              Cited · p. {highlight.page}
+            </span>
+          ) : (
+            <span className="rounded-md bg-surface-muted px-2 py-1 text-xs font-medium text-muted-foreground">
+              Source
+            </span>
+          )}
+          {onClose && (
+            <IconButton
+              label="Close source"
+              onClick={onClose}
+              className="h-8 w-8"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </IconButton>
+          )}
+        </div>
       </div>
       {pdf ? (
         fileUrl ? (

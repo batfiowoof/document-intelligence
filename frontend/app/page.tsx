@@ -172,7 +172,13 @@ export default function Home() {
           "lg:block lg:flex-none",
         )}
       >
-        <DocumentViewer view={source} />
+        <DocumentViewer
+          view={source}
+          onClose={() => {
+            setSource(null);
+            setTab("chat");
+          }}
+        />
       </section>
 
       {/* Mobile tab bar */}
