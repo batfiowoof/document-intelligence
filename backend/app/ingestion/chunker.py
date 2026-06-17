@@ -20,41 +20,53 @@ CHUNK_SIZE = 900          # characters
 CHUNK_OVERLAP = 150       # characters
 
 
+_LINE_GAP = 8  # chars of slack to absorb the inter-line "\n" between same-line spans
+
+
 def _merge_spans_to_rects(spans: list[SpanBox]) -> list[dict[str, Any]]:
     """Group spans into per-line rectangles (union of boxes sharing a line).
 
-    Returns `[{page, rect: [x0, y0, x1, y1], cs, ce}]`, ordered top-to-bottom per
-    page. `cs`/`ce` are the char range (into extracted_text) the line covers, so a
-    citation narrowed to a sentence can keep only the rects that intersect it.
-    """
-    by_page: dict[int, list[SpanBox]] = {}
-    for s in spans:
-        by_page.setdefault(s.page, []).append(s)
+    Returns `[{page, rect: [x0, y0, x1, y1], cs, ce}]`. `cs`/`ce` are the char range
+    (into extracted_text) the line covers, so a citation narrowed to a sentence can
+    keep only the rects that intersect it — and so the sentence-clip interpolation
+    (`app/rag/highlight.py`) maps chars to x positions over a *contiguous* line.
 
+    Spans arrive in reading/char order (the parser assigns offsets sequentially and
+    `_bbox_for_range` slices that order). A physical line is a maximal run of
+    consecutive spans that share a vertical band **and** are char-contiguous. The
+    char-contiguity guard is what keeps multi-column layouts honest: a different
+    column/region is a separate PyMuPDF block emitted later, so even at the same y
+    its first span's `char_start` jumps far past the current line's `ce` and starts
+    a fresh rect — instead of fusing two columns into one bogus wide line.
+    """
     rects: list[dict[str, Any]] = []
-    for page in sorted(by_page):
-        page_spans = sorted(by_page[page], key=lambda s: (s.bbox[1], s.bbox[0]))
-        cur: dict[str, Any] | None = None
-        for s in page_spans:
-            x0, y0, x1, y1 = s.bbox
-            if cur is not None and y0 < cur["rect"][3] and y1 > cur["rect"][1]:
-                # Vertical overlap with the current line cluster -> same line.
-                r = cur["rect"]
-                r[0], r[1] = min(r[0], x0), min(r[1], y0)
-                r[2], r[3] = max(r[2], x1), max(r[3], y1)
-                cur["cs"] = min(cur["cs"], s.char_start)
-                cur["ce"] = max(cur["ce"], s.char_end)
-            else:
-                if cur is not None:
-                    rects.append(cur)
-                cur = {
-                    "page": page,
-                    "rect": [x0, y0, x1, y1],
-                    "cs": s.char_start,
-                    "ce": s.char_end,
-                }
-        if cur is not None:
-            rects.append(cur)
+    cur: dict[str, Any] | None = None
+    for s in spans:
+        x0, y0, x1, y1 = s.bbox
+        same_line = (
+            cur is not None
+            and cur["page"] == s.page
+            and y0 < cur["rect"][3]
+            and y1 > cur["rect"][1]  # vertical overlap with the current line
+            and s.char_start <= cur["ce"] + _LINE_GAP  # contiguous in reading order
+        )
+        if same_line:
+            r = cur["rect"]
+            r[0], r[1] = min(r[0], x0), min(r[1], y0)
+            r[2], r[3] = max(r[2], x1), max(r[3], y1)
+            cur["cs"] = min(cur["cs"], s.char_start)
+            cur["ce"] = max(cur["ce"], s.char_end)
+        else:
+            if cur is not None:
+                rects.append(cur)
+            cur = {
+                "page": s.page,
+                "rect": [x0, y0, x1, y1],
+                "cs": s.char_start,
+                "ce": s.char_end,
+            }
+    if cur is not None:
+        rects.append(cur)
     return rects
 
 
