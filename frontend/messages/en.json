@@ -42,6 +42,13 @@
     "retry": "Retry",
     "retryIngestion": "Retry ingestion",
     "retryIngestionAria": "Retry ingestion: {filename}",
+    "deleteDocument": "Delete document",
+    "deleteDocumentAria": "Delete document: {filename}",
+    "cancel": "Cancel",
+    "confirmDeleteDocumentTitle": "Delete document?",
+    "confirmDeleteDocumentBody": "“{name}” and its extracted data will be permanently removed.",
+    "confirmDeleteConversationTitle": "Delete conversation?",
+    "confirmDeleteConversationBody": "This conversation will be permanently removed.",
     "signOut": "Sign out",
     "status": {
       "ready": "Ready",
@@ -58,7 +65,7 @@
       "uploadFailed": "Upload failed for \"{name}\". Is the backend running?",
       "reingesting": "Re-ingesting document…",
       "retryFailed": "Retry failed. Is the backend running?",
-      "deleteConfirm": "Delete this conversation?",
+      "deleteDocumentFailed": "Couldn't delete document. Is the backend running?",
       "delete": "Delete"
     }
   },

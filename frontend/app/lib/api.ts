@@ -91,6 +91,15 @@ export async function uploadDocument(
   return res.json();
 }
 
+/** Delete a document, its chunks, and its stored bytes (server cascades). */
+export async function deleteDocument(id: string): Promise<void> {
+  const res = await fetch(`${API_URL}/documents/${id}`, {
+    method: "DELETE",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Delete failed");
+}
+
 /** Re-ingest a failed document (server reuses the stored bytes). */
 export async function retryDocument(id: string): Promise<void> {
   const res = await fetch(`${API_URL}/documents/${id}/retry`, {

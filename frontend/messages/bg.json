@@ -42,6 +42,13 @@
     "retry": "Опитай отново",
     "retryIngestion": "Повторно обработване",
     "retryIngestionAria": "Повторно обработване: {filename}",
+    "deleteDocument": "Изтрий документа",
+    "deleteDocumentAria": "Изтрий документа: {filename}",
+    "cancel": "Отказ",
+    "confirmDeleteDocumentTitle": "Да изтрия ли документа?",
+    "confirmDeleteDocumentBody": "„{name}“ и извлечените от него данни ще бъдат премахнати безвъзвратно.",
+    "confirmDeleteConversationTitle": "Да изтрия ли разговора?",
+    "confirmDeleteConversationBody": "Този разговор ще бъде премахнат безвъзвратно.",
     "signOut": "Изход",
     "status": {
       "ready": "Готов",
@@ -58,7 +65,7 @@
       "uploadFailed": "Качването на „{name}“ е неуспешно. Работи ли бекендът?",
       "reingesting": "Повторно обработване на документа…",
       "retryFailed": "Опитът е неуспешен. Работи ли бекендът?",
-      "deleteConfirm": "Да изтрия ли този разговор?",
+      "deleteDocumentFailed": "Документът не можа да бъде изтрит. Работи ли бекендът?",
       "delete": "Изтрий"
     }
   },

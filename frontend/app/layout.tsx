@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale } from "next-intl/server";
 import "./globals.css";
 import { ToastProvider } from "@/app/components/ui/Toast";
+import { ConfirmProvider } from "@/app/components/ui/ConfirmDialog";
 import { AuthProvider } from "@/app/components/AuthProvider";
 import { AuthGate } from "@/app/components/AuthGate";
 
@@ -45,9 +46,11 @@ export default async function RootLayout({
       <body className="min-h-dvh flex flex-col">
         <NextIntlClientProvider>
           <ToastProvider>
-            <AuthProvider>
-              <AuthGate>{children}</AuthGate>
-            </AuthProvider>
+            <ConfirmProvider>
+              <AuthProvider>
+                <AuthGate>{children}</AuthGate>
+              </AuthProvider>
+            </ConfirmProvider>
           </ToastProvider>
         </NextIntlClientProvider>
       </body>

@@ -142,6 +142,8 @@ export default function Home() {
     onSelectConversation: selectConversation,
     onDeleteConversation: deleteConversation,
     onOpenDocument: openDocument,
+    onDocumentDeleted: (id: string) =>
+      setSource((s) => (s?.documentId === id ? null : s)),
     activeDocumentId: source?.documentId,
     activeCollectionId,
     onSelectCollection: setActiveCollectionId,

@@ -30,6 +30,9 @@ class Storage(ABC):
     @abstractmethod
     async def download(self, path: str) -> bytes: ...
 
+    @abstractmethod
+    async def delete(self, path: str) -> None: ...
+
 
 class LocalStorage(Storage):
     """On-disk storage rooted at ``settings.storage_dir``.
@@ -53,6 +56,13 @@ class LocalStorage(Storage):
     async def download(self, path: str) -> bytes:
         with open(self._abs(path), "rb") as f:
             return f.read()
+
+    async def delete(self, path: str) -> None:
+        # Best-effort: a missing file is fine (e.g. the upload never landed).
+        try:
+            os.remove(self._abs(path))
+        except FileNotFoundError:
+            pass
 
 
 class SupabaseStorage(Storage):
@@ -96,6 +106,13 @@ class SupabaseStorage(Storage):
             resp = await client.get(self._url(path), headers=self._headers)
             resp.raise_for_status()
             return resp.content
+
+    async def delete(self, path: str) -> None:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.delete(self._url(path), headers=self._headers)
+            # Best-effort: tolerate an already-missing object (404).
+            if resp.status_code != 404:
+                resp.raise_for_status()
 
 
 def _build_storage() -> Storage:

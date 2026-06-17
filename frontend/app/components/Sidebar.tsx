@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   createCollection,
+  deleteDocument,
   listCollections,
   listDocuments,
   retryDocument,
@@ -29,6 +30,7 @@ import { LanguageToggle } from "@/app/components/LanguageToggle";
 import { useAuth } from "@/app/components/AuthProvider";
 import { Skeleton } from "@/app/components/ui/Skeleton";
 import { useToast } from "@/app/components/ui/Toast";
+import { useConfirm } from "@/app/components/ui/ConfirmDialog";
 import { cn } from "@/app/components/ui/cn";
 
 export interface ConversationSummary {
@@ -43,6 +45,7 @@ interface SidebarProps {
   onSelectConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenDocument: (id: string) => void;
+  onDocumentDeleted?: (id: string) => void;
   activeDocumentId?: string;
   activeCollectionId: string | null;
   onSelectCollection: (id: string | null) => void;
@@ -106,6 +109,7 @@ export function Sidebar({
   onSelectConversation,
   onDeleteConversation,
   onOpenDocument,
+  onDocumentDeleted,
   activeDocumentId,
   activeCollectionId,
   onSelectCollection,
@@ -119,6 +123,7 @@ export function Sidebar({
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const confirm = useConfirm();
   const t = useTranslations("sidebar");
   const tCommon = useTranslations("common");
   const { user, signOut } = useAuth();
@@ -210,6 +215,24 @@ export function Sidebar({
     }
   }
 
+  async function onDelete(doc: DocumentItem) {
+    const ok = await confirm({
+      title: t("confirmDeleteDocumentTitle"),
+      message: t("confirmDeleteDocumentBody", { name: doc.filename }),
+      confirmLabel: t("toast.delete"),
+      cancelLabel: t("cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await deleteDocument(doc.id);
+      onDocumentDeleted?.(doc.id);
+      await refresh();
+    } catch {
+      toast({ message: t("toast.deleteDocumentFailed"), variant: "error" });
+    }
+  }
+
   function onInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (file) upload(file);
@@ -222,11 +245,15 @@ export function Sidebar({
     if (file) upload(file);
   }
 
-  function confirmDelete(id: string) {
-    toast({
-      message: t("toast.deleteConfirm"),
-      action: { label: t("toast.delete"), onClick: () => onDeleteConversation(id) },
+  async function confirmDelete(id: string) {
+    const ok = await confirm({
+      title: t("confirmDeleteConversationTitle"),
+      message: t("confirmDeleteConversationBody"),
+      confirmLabel: t("toast.delete"),
+      cancelLabel: t("cancel"),
+      variant: "danger",
     });
+    if (ok) onDeleteConversation(id);
   }
 
   return (
@@ -451,18 +478,29 @@ export function Sidebar({
                         <StatusLine doc={d} />
                       </div>
                     </button>
-                    {d.status === "failed" && (
+                    <div className="absolute right-1 top-1.5 flex items-center gap-0.5">
+                      {d.status === "failed" && (
+                        <button
+                          type="button"
+                          onClick={() => onRetry(d.id)}
+                          aria-label={t("retryIngestionAria", { filename: d.filename })}
+                          title={t("retryIngestion")}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                          {t("retry")}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onRetry(d.id)}
-                        aria-label={t("retryIngestionAria", { filename: d.filename })}
-                        title={t("retryIngestion")}
-                        className="absolute right-1 top-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        onClick={() => onDelete(d)}
+                        aria-label={t("deleteDocumentAria", { filename: d.filename })}
+                        title={t("deleteDocument")}
+                        className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
                       >
-                        <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-                        {t("retry")}
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
                       </button>
-                    )}
+                    </div>
                   </li>
                 );
               })}

@@ -141,6 +141,22 @@ async def update_progress(org_id: str, document_id: str, progress: int) -> None:
         )
 
 
+async def delete_document(org_id: str, document_id: str) -> str | None:
+    """Delete a document and return its storage_path (for the caller to delete the
+    stored bytes). Returns None when no row was deleted (RLS hid it / not found).
+
+    The `chunks.document_id` FK is ON DELETE CASCADE, so the document's chunks and
+    embeddings go with it in the same transaction. RETURNING the storage_path in
+    the delete avoids a separate fetch.
+    """
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            "DELETE FROM documents WHERE id = $1 RETURNING storage_path",
+            document_id,
+        )
+    return row["storage_path"] if row else None
+
+
 async def requeue_document(org_id: str, document_id: str) -> bool:
     """Reset a *failed* document so it can be re-ingested. Returns True if reset.
 

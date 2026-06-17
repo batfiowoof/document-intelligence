@@ -50,6 +50,27 @@ async def get_document_file(document_id: str, org_id: str = Depends(get_org_id))
     )
 
 
+@router.delete("/{document_id}", status_code=204)
+async def delete_document(document_id: str, org_id: str = Depends(get_org_id)):
+    """Delete a document, its chunks (FK cascade), and its stored bytes.
+
+    The DB row is the source of truth: we delete it first (RLS-scoped) and only
+    then best-effort the stored object, so a storage hiccup never leaves a row
+    pointing at missing bytes. Allowed in any status — clearing a stuck
+    pending/processing/failed doc is a primary use. A concurrent worker is
+    self-cleaning: a late insert_chunks aborts on the FK; status updates no-op.
+    """
+    storage_path = await queries.delete_document(org_id, document_id)
+    if storage_path is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    try:
+        await storage.delete(storage_path)
+    except Exception:
+        # Row + chunks are already gone; orphaned bytes are harmless.
+        pass
+    return Response(status_code=204)
+
+
 @router.post("/{document_id}/retry")
 async def retry_document(
     document_id: str,
