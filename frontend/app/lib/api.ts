@@ -125,6 +125,36 @@ export async function createCollection(name: string): Promise<Collection> {
   return res.json();
 }
 
+/** Tightened highlight returned by the click-time refine. */
+export interface RefinedHighlight {
+  char_start: number;
+  char_end: number;
+  page: number;
+  bbox: BBoxRect[] | null;
+  /** False when narrowing was a no-op (range is still the whole chunk) — keep
+   * the coarse highlight rather than widening back to the block. */
+  narrowed: boolean;
+}
+
+/**
+ * Re-narrow a citation's highlight against the answer sentence at the clicked
+ * `[n]` marker (a far better signal than the original question). Returns a
+ * tighter range/bbox; callers should fall back to the coarse citation range if
+ * this throws.
+ */
+export async function refineHighlight(
+  chunkId: string,
+  text: string,
+): Promise<RefinedHighlight> {
+  const res = await fetch(`${API_URL}/query/highlight`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({ chunk_id: chunkId, text }),
+  });
+  if (!res.ok) throw new Error("Failed to refine highlight");
+  return res.json();
+}
+
 interface StreamHandlers {
   onCitations: (citations: Citation[]) => void;
   onToken: (delta: string) => void;

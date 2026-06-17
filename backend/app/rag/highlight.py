@@ -3,8 +3,17 @@ sentence within it.
 
 Chunks are ~900 chars, so a citation highlight covers a whole block. After
 retrieval (and reranking) we pick the chunk sentence with the most lexical
-overlap with the question and tighten the citation's `char_start`/`char_end`
+overlap with a *signal* — the question at retrieval time, or, when the user
+clicks `[n]`, the answer sentence (a much better fingerprint of the cited text;
+see `POST /query/highlight`) — and tighten the citation's `char_start`/`char_end`
 (and, for PDFs, the bbox rects + page) to just that sentence.
+
+The highlight unit is a whole **sentence**, never a keyword sub-span (which
+collapsed to a single bare word when only one keyword matched) and never the
+whole chunk (lists/tables/run-on text with no `.!?` used to fall through to
+chunk granularity). When a chunk genuinely can't be segmented we slide a small
+word window over it instead — so the highlight is always a coherent, bounded,
+readable unit.
 
 This is highlight-only: the chunk's `content` is left whole so the LLM still
 sees full context, and the `[n]` marker protocol is unchanged. Lexical overlap
@@ -16,10 +25,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Sentence boundary: end punctuation followed by whitespace. Good enough for
+# Segment boundary: a run of text ending at sentence punctuation, OR a newline /
+# list-item boundary. Splitting on newlines (not just `.!?`) means lists, tables,
+# and headings — which often carry no terminal punctuation — still segment into
+# units instead of collapsing to one whole-chunk "sentence". Good enough for
 # highlighting; we never need linguistically perfect segmentation.
-_SENTENCE_RE = re.compile(r"[^.!?]*[.!?]+|\S[^.!?]*$")
+_SENTENCE_RE = re.compile(r"[^.!?\n]*[.!?]+|[^\n]+")
 _WORD_RE = re.compile(r"[a-z0-9]+")
+
+# Genuinely unsegmentable chunks fall back to a sliding window of this many words.
+_WINDOW_WORDS = 30
 
 _STOPWORDS = frozenset(
     """a an and are as at be by for from has have how in is it its of on or that
@@ -32,7 +47,7 @@ def _keywords(text: str) -> set[str]:
 
 
 def _sentences(content: str) -> list[tuple[int, str]]:
-    """(offset_within_content, sentence_text) for non-empty sentences."""
+    """(offset_within_content, sentence_text) for non-empty sentences/lines."""
     out: list[tuple[int, str]] = []
     for m in _SENTENCE_RE.finditer(content):
         s = m.group()
@@ -42,48 +57,68 @@ def _sentences(content: str) -> list[tuple[int, str]]:
     return out
 
 
-def narrow_to_sentence(question: str, chunk: dict[str, Any]) -> None:
-    """Tighten `chunk`'s citation range to the question-relevant *phrase*.
+def _best_window(content: str, q_words: set[str]) -> tuple[int, int] | None:
+    """Densest `_WINDOW_WORDS`-word window by distinct keyword matches.
 
-    Picks the most relevant sentence (lexical overlap), then narrows to the span
-    from the first to the last matching keyword inside it — so the highlight hugs
-    the matching portion, not the whole sentence/block.
+    Fallback for chunks with no sentence/line boundaries, so the highlight is a
+    bounded slice rather than the whole ~900-char block. Returns the (start, end)
+    char offsets within `content`, or None if no keyword appears at all.
+    """
+    words = [(m.start(), m.end(), m.group().lower()) for m in _WORD_RE.finditer(content)]
+    if not words:
+        return None
+    best_score = 0
+    best_span: tuple[int, int] | None = None
+    for i in range(len(words)):
+        window = words[i : i + _WINDOW_WORDS]
+        score = len({w for _, _, w in window if w in q_words})
+        if score > best_score:
+            best_score = score
+            best_span = (window[0][0], window[-1][1])
+    return best_span if best_score else None
+
+
+def narrow_to_sentence(question: str, chunk: dict[str, Any]) -> None:
+    """Tighten `chunk`'s citation range to the most relevant *sentence*.
+
+    Picks the sentence (or list item / line) with the most lexical overlap with
+    `question` and highlights the whole of it, so the highlight hugs a coherent
+    readable unit — not a bare word, not the whole block. Unsegmentable chunks
+    fall back to the densest word window.
 
     Mutates `chunk` in place: `char_start`, `char_end`, `bbox`, and `page`. No-op
-    (leaves chunk granularity) when there's no lexical overlap or only one
-    sentence — so a citation never narrows to nothing.
+    (leaves chunk granularity) when there's no lexical overlap at all — so a
+    citation never narrows to nothing.
     """
     content: str = chunk["content"]
-    sentences = _sentences(content)
-    if len(sentences) <= 1:
-        return
-
     q_words = _keywords(question)
     if not q_words:
         return
 
-    best_offset = -1
-    best_text = ""
-    best_score = 0
-    for offset, sent in sentences:
-        score = len(_keywords(sent) & q_words)
-        if score > best_score:
-            best_score = score
-            best_offset = offset
-            best_text = sent
-    if best_score == 0:
-        return  # nothing relevant — keep the whole-chunk highlight
-
-    # Narrow within the sentence to the matching portion: first matched keyword
-    # start -> last matched keyword end. Falls back to the whole sentence.
-    matches = [m for m in _WORD_RE.finditer(best_text) if m.group().lower() in q_words]
-    if matches:
-        phrase_start, phrase_end = matches[0].start(), matches[-1].end()
+    sentences = _sentences(content)
+    if len(sentences) <= 1:
+        # Single run-on with no boundaries: slide a window instead of highlighting
+        # the whole chunk. If even that finds no keyword, leave it whole.
+        span = _best_window(content, q_words)
+        if span is None:
+            return
+        rel_start, rel_end = span
     else:
-        phrase_start, phrase_end = 0, len(best_text)
+        best_offset = -1
+        best_text = ""
+        best_score = 0
+        for offset, sent in sentences:
+            score = len(_keywords(sent) & q_words)
+            if score > best_score:
+                best_score = score
+                best_offset = offset
+                best_text = sent
+        if best_score == 0:
+            return  # nothing relevant — keep the whole-chunk highlight
+        rel_start, rel_end = best_offset, best_offset + len(best_text)
 
-    abs_cs = chunk["char_start"] + best_offset + phrase_start
-    abs_ce = chunk["char_start"] + best_offset + phrase_end
+    abs_cs = chunk["char_start"] + rel_start
+    abs_ce = chunk["char_start"] + rel_end
     chunk["char_start"] = abs_cs
     chunk["char_end"] = abs_ce
 

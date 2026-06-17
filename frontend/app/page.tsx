@@ -11,7 +11,7 @@ import { ResizeHandle } from "@/app/components/ResizeHandle";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { cn } from "@/app/components/ui/cn";
 import { useConversations } from "@/app/lib/useConversations";
-import type { Citation } from "@/app/lib/api";
+import { refineHighlight, type Citation } from "@/app/lib/api";
 
 type Tab = "chat" | "source";
 
@@ -81,7 +81,13 @@ export default function Home() {
     };
   }, []);
 
-  function onCite(c: Citation) {
+  // Each citation click gets an id; a refine result only applies if its click is
+  // still the latest, so a slow refine can't clobber a newer click.
+  const citeReqRef = useRef(0);
+
+  async function onCite(c: Citation, answerSentence?: string) {
+    const reqId = ++citeReqRef.current;
+    // 1. Instant coarse highlight from the citation's own range.
     setSource({
       documentId: c.document_id,
       highlight: {
@@ -93,6 +99,26 @@ export default function Home() {
       },
     });
     setTab("source"); // jump to the source on mobile (no-op visually on desktop)
+
+    // 2. Refine against the answer sentence at the [n] marker, then tighten.
+    if (!answerSentence) return;
+    try {
+      const r = await refineHighlight(c.chunk_id, answerSentence);
+      if (citeReqRef.current !== reqId) return; // superseded by a newer click
+      if (!r.narrowed) return; // no-op narrow returns the whole chunk — keep coarse
+      setSource({
+        documentId: c.document_id,
+        highlight: {
+          charStart: r.char_start,
+          charEnd: r.char_end,
+          page: r.page,
+          bbox: r.bbox,
+          nonce: Date.now(), // re-scroll + re-pulse to the tighter range
+        },
+      });
+    } catch {
+      /* keep the coarse highlight — refine is best-effort */
+    }
   }
 
   function openDocument(id: string) {

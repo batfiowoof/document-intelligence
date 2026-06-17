@@ -10,14 +10,16 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sse_starlette.sse import EventSourceResponse
 
 from app.core.auth import get_org_id
 from app.core.ollama import ollama
+from app.db import queries
+from app.rag.highlight import narrow_to_sentence
 from app.rag.prompt import build_messages
 from app.rag.retrieval import retrieve
-from app.schemas.models import QueryRequest
+from app.schemas.models import QueryRequest, RefinedHighlight, RefineHighlightRequest
 
 router = APIRouter(prefix="/query", tags=["query"])
 
@@ -63,3 +65,27 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
         yield {"event": "done", "data": "{}"}
 
     return EventSourceResponse(event_gen())
+
+
+@router.post("/highlight", response_model=RefinedHighlight)
+async def refine_highlight(
+    body: RefineHighlightRequest, org_id: str = Depends(get_org_id)
+):
+    """Re-narrow one chunk's highlight against the answer sentence at the clicked
+    `[n]` marker. The answer prose pinpoints the cited text far better than the
+    original question. Highlight-only — the [n] protocol is untouched."""
+    chunk = await queries.get_chunk(org_id, body.chunk_id)
+    if not chunk:
+        raise HTTPException(status_code=404, detail="Chunk not found")
+    # narrow_to_sentence is a no-op when the answer sentence doesn't lexically
+    # overlap the chunk — leaving the range at the whole chunk. Detect that so the
+    # client keeps its tighter coarse highlight instead of widening to the block.
+    orig = (chunk["char_start"], chunk["char_end"])
+    narrow_to_sentence(body.text, chunk)
+    return RefinedHighlight(
+        char_start=chunk["char_start"],
+        char_end=chunk["char_end"],
+        page=chunk["page"],
+        bbox=chunk.get("bbox"),
+        narrowed=(chunk["char_start"], chunk["char_end"]) != orig,
+    )

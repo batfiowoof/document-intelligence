@@ -9,6 +9,22 @@ import type { Message } from "@/app/lib/useConversations";
 import { Button } from "@/app/components/ui/Button";
 import { useToast } from "@/app/components/ui/Toast";
 
+/** The answer sentence ending at the marker token `parts[i]` — the prose the
+ * model wrote just before `[n]`. Used to re-narrow the highlight to exactly the
+ * cited text (a far better signal than the original question). */
+function answerSentenceBefore(parts: string[], i: number): string {
+  let prefix = "";
+  for (let j = 0; j < i; j++) {
+    prefix += j % 2 === 0 ? parts[j] : `[${parts[j]}]`;
+  }
+  const plain = prefix.replace(/\[\d+\]/g, " ");
+  const sentences = plain
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return sentences.length ? sentences[sentences.length - 1] : plain.trim();
+}
+
 function AnswerText({
   text,
   citations,
@@ -16,7 +32,7 @@ function AnswerText({
 }: {
   text: string;
   citations: Citation[];
-  onCite: (c: Citation) => void;
+  onCite: (c: Citation, answerSentence?: string) => void;
 }) {
   const t = useTranslations("chat");
   const byMarker = new Map(citations.map((c) => [c.marker, c]));
@@ -32,7 +48,7 @@ function AnswerText({
           return (
             <button
               key={i}
-              onClick={() => onCite(citation)}
+              onClick={() => onCite(citation, answerSentenceBefore(parts, i))}
               aria-label={t("citationAria", {
                 marker,
                 filename: citation.filename,
@@ -59,7 +75,7 @@ export function Chat({
 }: {
   messages: Message[];
   setMessages: (updater: (messages: Message[]) => Message[]) => void;
-  onCite: (c: Citation) => void;
+  onCite: (c: Citation, answerSentence?: string) => void;
   collectionId?: string | null;
 }) {
   const [input, setInput] = useState("");

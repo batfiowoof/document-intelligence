@@ -245,3 +245,27 @@ async def search_chunks(
             d["bbox"] = json.loads(d["bbox"])
         results.append(d)
     return results
+
+
+async def get_chunk(org_id: str, chunk_id: str) -> dict[str, Any] | None:
+    """Fetch a single chunk by id, org-scoped (RLS). Used by the click-time
+    highlight refine to re-narrow against the answer sentence."""
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
+                   c.content, c.bbox, d.filename
+            FROM chunks c
+            JOIN documents d ON d.id = c.document_id
+            WHERE c.org_id = $1 AND c.id = $2
+            """,
+            org_id,
+            chunk_id,
+        )
+    if not row:
+        return None
+    d = dict(row)
+    # bbox is jsonb; asyncpg returns it as a JSON string (or None).
+    if isinstance(d.get("bbox"), str):
+        d["bbox"] = json.loads(d["bbox"])
+    return d
