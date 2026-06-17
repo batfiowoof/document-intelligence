@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { motion, useReducedMotion } from "framer-motion";
 import { MessagesSquare, RotateCw, Send, Square } from "lucide-react";
 import { streamQuery, type Citation } from "@/app/lib/api";
@@ -17,6 +18,7 @@ function AnswerText({
   citations: Citation[];
   onCite: (c: Citation) => void;
 }) {
+  const t = useTranslations("chat");
   const byMarker = new Map(citations.map((c) => [c.marker, c]));
   // Split on [n] markers, keeping the captured number.
   const parts = text.split(/\[(\d+)\]/g);
@@ -31,7 +33,11 @@ function AnswerText({
             <button
               key={i}
               onClick={() => onCite(citation)}
-              aria-label={`Source ${marker}: ${citation.filename}, page ${citation.page}. Click to view passage.`}
+              aria-label={t("citationAria", {
+                marker,
+                filename: citation.filename,
+                page: citation.page,
+              })}
               title={`${citation.filename} · p.${citation.page}\n${citation.snippet}`}
               className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-citation px-1.5 align-[0.05em] text-xs font-semibold text-citation-foreground transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
@@ -64,6 +70,7 @@ export function Chat({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const toast = useToast();
   const reduceMotion = useReducedMotion();
+  const t = useTranslations("chat");
 
   // Abort any in-flight stream if this conversation is unmounted (switched away).
   useEffect(() => {
@@ -115,9 +122,9 @@ export function Chat({
       if (ctrl.signal.aborted) return; // user stopped — keep partial answer
       updateLast((msg) => ({ ...msg, error: true }));
       toast({
-        message: "Couldn't get an answer. Is the backend running?",
+        message: t("errorToast"),
         variant: "error",
-        action: { label: "Retry", onClick: retry },
+        action: { label: t("retry"), onClick: retry },
       });
     }
   }
@@ -157,12 +164,16 @@ export function Chat({
               aria-hidden
             />
             <p className="text-sm font-medium text-foreground">
-              Ask about your documents
+              {t("emptyTitle")}
             </p>
             <p className="max-w-xs text-xs text-muted-foreground">
-              Answers stream in with clickable{" "}
-              <span className="font-semibold text-citation-foreground">[1]</span>{" "}
-              citations that jump to the exact source passage.
+              {t.rich("emptyBody", {
+                cite: (chunks) => (
+                  <span className="font-semibold text-citation-foreground">
+                    {chunks}
+                  </span>
+                ),
+              })}
             </p>
           </div>
         )}
@@ -209,13 +220,13 @@ export function Chat({
                 </p>
               ) : m.error ? (
                 <div className="flex items-center gap-2 text-muted-foreground">
-                  <span>Couldn&apos;t get an answer.</span>
+                  <span>{t("couldntGetAnswer")}</span>
                   <button
                     onClick={retry}
                     className="inline-flex items-center gap-1 rounded font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <RotateCw className="h-3.5 w-3.5" aria-hidden />
-                    Retry
+                    {t("retry")}
                   </button>
                 </div>
               ) : (
@@ -224,7 +235,7 @@ export function Chat({
                     className="h-3 w-[2px] animate-caret bg-muted-foreground"
                     aria-hidden
                   />
-                  Thinking…
+                  {t("thinking")}
                 </span>
               )}
             </motion.div>
@@ -246,20 +257,20 @@ export function Chat({
               }
             }}
             rows={1}
-            placeholder="Ask about your documents…"
-            title="Enter to send · Shift+Enter for a new line"
+            placeholder={t("placeholder")}
+            title={t("inputTitle")}
             className="max-h-32 flex-1 resize-none overflow-y-auto rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40"
-            aria-label="Ask a question about your documents. Enter to send, Shift plus Enter for a new line."
+            aria-label={t("inputAria")}
           />
           {busy ? (
-            <Button variant="secondary" onClick={stop} aria-label="Stop generating">
+            <Button variant="secondary" onClick={stop} aria-label={t("stopAria")}>
               <Square className="h-4 w-4 fill-current" aria-hidden />
-              Stop
+              {t("stop")}
             </Button>
           ) : (
-            <Button onClick={send} disabled={!input.trim()} aria-label="Send question">
+            <Button onClick={send} disabled={!input.trim()} aria-label={t("sendAria")}>
               <Send className="h-4 w-4" aria-hidden />
-              Send
+              {t("send")}
             </Button>
           )}
         </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, type PointerEvent as ReactPointerEvent } from "react";
+import { useTranslations } from "next-intl";
 
 const MIN = 0.2;
 const MAX = 0.8;
@@ -21,6 +22,7 @@ export function ResizeHandle({
   onRatio: (ratio: number) => void;
   getRegion: () => { left: number; width: number } | null;
 }) {
+  const t = useTranslations("nav");
   const onPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -68,7 +70,7 @@ export function ResizeHandle({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize chat and source panes"
+      aria-label={t("resizePanes")}
       aria-valuenow={Math.round(ratio * 100)}
       aria-valuemin={Math.round(MIN * 100)}
       aria-valuemax={Math.round(MAX * 100)}

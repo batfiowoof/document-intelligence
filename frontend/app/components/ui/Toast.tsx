@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { cn } from "./cn";
 
@@ -54,6 +55,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const idRef = useRef(0);
   const reduceMotion = useReducedMotion();
+  const t = useTranslations("toast");
 
   const dismiss = useCallback((id: number) => {
     setToasts((list) => list.filter((t) => t.id !== id));
@@ -82,38 +84,38 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         className="pointer-events-none fixed inset-x-0 bottom-0 z-[1000] flex flex-col items-center gap-2 p-4 sm:items-end"
       >
         <AnimatePresence initial={false}>
-          {toasts.map((t) => {
-            const Icon = ICONS[t.variant];
+          {toasts.map((toast) => {
+            const Icon = ICONS[toast.variant];
             return (
               <motion.div
-                key={t.id}
+                key={toast.id}
                 layout={!reduceMotion}
                 initial={reduceMotion ? false : { opacity: 0, y: 12, scale: 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
-                role={t.variant === "error" ? "alert" : "status"}
+                role={toast.variant === "error" ? "alert" : "status"}
                 className="pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-lg"
               >
                 <Icon
-                  className={cn("mt-0.5 h-5 w-5 shrink-0", ACCENTS[t.variant])}
+                  className={cn("mt-0.5 h-5 w-5 shrink-0", ACCENTS[toast.variant])}
                   aria-hidden
                 />
-                <p className="flex-1 text-sm text-foreground">{t.message}</p>
-                {t.action && (
+                <p className="flex-1 text-sm text-foreground">{toast.message}</p>
+                {toast.action && (
                   <button
                     onClick={() => {
-                      t.action!.onClick();
-                      dismiss(t.id);
+                      toast.action!.onClick();
+                      dismiss(toast.id);
                     }}
                     className="shrink-0 rounded text-sm font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
-                    {t.action.label}
+                    {toast.action.label}
                   </button>
                 )}
                 <button
-                  onClick={() => dismiss(t.id)}
-                  aria-label="Dismiss notification"
+                  onClick={() => dismiss(toast.id)}
+                  aria-label={t("dismiss")}
                   className="shrink-0 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <X className="h-4 w-4" aria-hidden />

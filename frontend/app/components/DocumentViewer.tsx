@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { AlertTriangle, FileText, X } from "lucide-react";
 import {
@@ -61,6 +62,7 @@ export function DocumentViewer({
   const [error, setError] = useState(false);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const markRef = useRef<HTMLSpanElement>(null);
+  const t = useTranslations("viewer");
 
   const highlight = view?.highlight ?? null;
 
@@ -112,10 +114,11 @@ export function DocumentViewer({
     return (
       <CenterMessage>
         <FileText className="h-7 w-7 text-muted-foreground" aria-hidden />
-        <p className="text-sm font-medium text-foreground">No source open</p>
+        <p className="text-sm font-medium text-foreground">
+          {t("noSourceTitle")}
+        </p>
         <p className="max-w-xs text-xs text-muted-foreground">
-          Click a document in the sidebar to read it, or a citation marker in an
-          answer to jump to the exact source passage.
+          {t("noSourceBody")}
         </p>
       </CenterMessage>
     );
@@ -126,10 +129,10 @@ export function DocumentViewer({
       <CenterMessage>
         <AlertTriangle className="h-7 w-7 text-danger" aria-hidden />
         <p className="text-sm font-medium text-foreground">
-          Couldn&apos;t load the document
+          {t("loadErrorTitle")}
         </p>
         <p className="max-w-xs text-xs text-muted-foreground">
-          The source couldn&apos;t be fetched. Check that the backend is running.
+          {t("loadErrorBody")}
         </p>
         <Button
           size="sm"
@@ -137,7 +140,7 @@ export function DocumentViewer({
           className="mt-1"
           onClick={() => load(view.documentId)}
         >
-          Try again
+          {t("tryAgain")}
         </Button>
       </CenterMessage>
     );
@@ -176,22 +179,24 @@ export function DocumentViewer({
             {doc.filename}
           </p>
           <p className="text-xs text-muted-foreground">
-            {doc.page_count ? `${doc.page_count} pages` : "Document"}
+            {doc.page_count
+              ? t("pages", { count: doc.page_count })
+              : t("document")}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {highlight ? (
             <span className="rounded-md bg-citation px-2 py-1 text-xs font-medium text-citation-foreground">
-              Cited · p. {highlight.page}
+              {t("citedPage", { page: highlight.page })}
             </span>
           ) : (
             <span className="rounded-md bg-surface-muted px-2 py-1 text-xs font-medium text-muted-foreground">
-              Source
+              {t("source")}
             </span>
           )}
           {onClose && (
             <IconButton
-              label="Close source"
+              label={t("closeSource")}
               onClick={onClose}
               className="h-8 w-8"
             >
@@ -242,9 +247,7 @@ export function DocumentViewer({
         </pre>
       ) : (
         <CenterMessage>
-          <p className="text-sm text-muted-foreground">
-            No extracted text available for this document yet.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("noText")}</p>
         </CenterMessage>
       )}
     </div>

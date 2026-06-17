@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useTranslations } from "next-intl";
 import { FileText, Loader2 } from "lucide-react";
 import { authRequired, isSupabaseConfigured, supabase } from "@/app/lib/supabase";
 import { useAuth } from "@/app/components/AuthProvider";
@@ -19,6 +20,7 @@ import { Button } from "@/app/components/ui/Button";
  */
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
+  const t = useTranslations("auth");
 
   if (!authRequired) return <>{children}</>;
 
@@ -26,14 +28,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return (
       <CenteredCard>
         <h1 className="text-base font-semibold text-foreground">
-          Authentication is enabled but not configured
+          {t("notConfiguredTitle")}
         </h1>
         <p className="text-sm text-muted-foreground">
-          Set <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-          <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in{" "}
-          <code className="font-mono">frontend/.env.local</code>, or set{" "}
-          <code className="font-mono">NEXT_PUBLIC_AUTH_REQUIRED=false</code> to
-          run without login.
+          {t.rich("notConfiguredBody", {
+            code: (chunks) => <code className="font-mono">{chunks}</code>,
+          })}
         </p>
       </CenteredCard>
     );
@@ -43,7 +43,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-background">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden />
-        <span className="sr-only">Loading…</span>
+        <span className="sr-only">{t("loading")}</span>
       </div>
     );
   }
@@ -64,6 +64,8 @@ function CenteredCard({ children }: { children: React.ReactNode }) {
 }
 
 function LoginScreen() {
+  const t = useTranslations("auth");
+  const tCommon = useTranslations("common");
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -84,7 +86,7 @@ function LoginScreen() {
         // With email confirmations off (local dev) a session is returned
         // immediately; otherwise prompt the user to confirm.
         if (!data.session) {
-          setNotice("Account created. Check your email to confirm, then sign in.");
+          setNotice(t("accountCreated"));
           setMode("signin");
         }
       } else {
@@ -96,7 +98,7 @@ function LoginScreen() {
       }
       // On success, AuthProvider's onAuthStateChange swaps in the app.
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+      setError(err instanceof Error ? err.message : t("authFailed"));
     } finally {
       setPending(false);
     }
@@ -109,19 +111,19 @@ function LoginScreen() {
           <FileText className="h-5 w-5" aria-hidden />
         </span>
         <h1 className="text-base font-semibold text-foreground">
-          Document Intelligence
+          {tCommon("appName")}
         </h1>
         <p className="text-sm text-muted-foreground">
           {mode === "signin"
-            ? "Sign in to your workspace"
-            : "Create your workspace"}
+            ? t("signInToWorkspace")
+            : t("createWorkspace")}
         </p>
       </div>
 
       <form onSubmit={onSubmit} className="space-y-3">
         <div className="space-y-1">
           <label htmlFor="email" className="text-sm font-medium text-foreground">
-            Email
+            {t("email")}
           </label>
           <input
             id="email"
@@ -139,7 +141,7 @@ function LoginScreen() {
             htmlFor="password"
             className="text-sm font-medium text-foreground"
           >
-            Password
+            {t("password")}
           </label>
           <input
             id="password"
@@ -162,12 +164,12 @@ function LoginScreen() {
         {notice && <p className="text-sm text-success">{notice}</p>}
 
         <Button type="submit" loading={pending} className="w-full">
-          {mode === "signin" ? "Sign in" : "Sign up"}
+          {mode === "signin" ? t("signIn") : t("signUp")}
         </Button>
       </form>
 
       <p className="text-center text-sm text-muted-foreground">
-        {mode === "signin" ? "No account yet? " : "Already have an account? "}
+        {mode === "signin" ? t("noAccount") : t("haveAccount")}
         <button
           type="button"
           onClick={() => {
@@ -177,7 +179,7 @@ function LoginScreen() {
           }}
           className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
         >
-          {mode === "signin" ? "Sign up" : "Sign in"}
+          {mode === "signin" ? t("signUp") : t("signIn")}
         </button>
       </p>
     </CenteredCard>

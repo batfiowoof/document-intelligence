@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { FileText, Menu, MessagesSquare, X } from "lucide-react";
 import { Sidebar } from "@/app/components/Sidebar";
@@ -29,6 +30,8 @@ export default function Home() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [ratio, setRatio] = useState(0.5);
   const reduceMotion = useReducedMotion();
+  const t = useTranslations("common");
+  const tNav = useTranslations("nav");
   const gridRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -131,11 +134,11 @@ export default function Home() {
     >
       {/* Mobile top bar */}
       <header className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2 lg:hidden">
-        <IconButton label="Open documents" onClick={() => setDrawerOpen(true)}>
+        <IconButton label={tNav("openDocuments")} onClick={() => setDrawerOpen(true)}>
           <Menu className="h-5 w-5" aria-hidden />
         </IconButton>
         <h1 className="text-sm font-semibold text-foreground">
-          Document Intelligence
+          {t("appName")}
         </h1>
       </header>
 
@@ -185,8 +188,8 @@ export default function Home() {
       <nav className="flex border-t border-border bg-surface lg:hidden">
         {(
           [
-            { id: "chat" as const, label: "Chat", Icon: MessagesSquare },
-            { id: "source" as const, label: "Source", Icon: FileText },
+            { id: "chat" as const, label: tNav("chatTab"), Icon: MessagesSquare },
+            { id: "source" as const, label: tNav("sourceTab"), Icon: FileText },
           ]
         ).map(({ id, label, Icon }) => (
           <button
@@ -229,13 +232,13 @@ export default function Home() {
               transition={{ duration: 0.25, ease: "easeOut" }}
               role="dialog"
               aria-modal="true"
-              aria-label="Documents"
+              aria-label={tNav("documents")}
               className="absolute inset-y-0 left-0 w-[280px] max-w-[85%] border-r border-border bg-surface shadow-xl"
             >
               <div className="flex h-full flex-col">
                 <div className="flex justify-end p-2">
                   <IconButton
-                    label="Close documents"
+                    label={tNav("closeDocuments")}
                     onClick={() => setDrawerOpen(false)}
                   >
                     <X className="h-5 w-5" aria-hidden />

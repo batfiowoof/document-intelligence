@@ -1,0 +1,112 @@
+{
+  "common": {
+    "appName": "Document Intelligence"
+  },
+  "nav": {
+    "openDocuments": "Отвори документите",
+    "closeDocuments": "Затвори документите",
+    "documents": "Документи",
+    "chatTab": "Чат",
+    "sourceTab": "Източник",
+    "resizePanes": "Преоразмери панелите за чат и източник"
+  },
+  "language": {
+    "label": "Език: {current} (превключи към {next})",
+    "en": "Английски",
+    "bg": "Български"
+  },
+  "theme": {
+    "system": "Тема: системна (натисни за светла)",
+    "light": "Тема: светла (натисни за тъмна)",
+    "dark": "Тема: тъмна (натисни за системна)"
+  },
+  "sidebar": {
+    "chats": "Чатове",
+    "newChat": "Нов чат",
+    "deleteConversation": "Изтрий разговора",
+    "deleteConversationAria": "Изтрий разговора: {title}",
+    "documents": "Документи",
+    "allDocuments": "Всички документи",
+    "activeCollection": "Активна колекция",
+    "collectionName": "Име на колекция",
+    "add": "Добави",
+    "cancelNewCollection": "Отказ на нова колекция",
+    "newCollection": "Нова колекция",
+    "uploading": "Качване…",
+    "uploadDocument": "Качи документ",
+    "dropOrClick": "Пусни или натисни · PDF, DOCX, TXT",
+    "noDocumentsHere": "Няма документи тук",
+    "noDocumentsYet": "Все още няма документи",
+    "noDocumentsHereDesc": "Качи файл, докато тази колекция е избрана, за да го добавиш тук.",
+    "noDocumentsYetDesc": "Качи PDF, DOCX или TXT файл, за да започнеш да задаваш въпроси.",
+    "retry": "Опитай отново",
+    "retryIngestion": "Повторно обработване",
+    "retryIngestionAria": "Повторно обработване: {filename}",
+    "signOut": "Изход",
+    "status": {
+      "ready": "Готов",
+      "readyPages": "Готов · {count} стр.",
+      "failed": "Неуспешно",
+      "processing": "Обработване… {progress}%",
+      "pending": "Изчакване…"
+    },
+    "toast": {
+      "createCollectionFailed": "Колекцията не можа да бъде създадена.",
+      "unsupportedType": "Неподдържан тип файл „.{ext}“. Използвай PDF, DOCX или TXT.",
+      "tooLarge": "„{name}“ е твърде голям (макс. 25 MB).",
+      "uploadingFile": "Качване на „{name}“…",
+      "uploadFailed": "Качването на „{name}“ е неуспешно. Работи ли бекендът?",
+      "reingesting": "Повторно обработване на документа…",
+      "retryFailed": "Опитът е неуспешен. Работи ли бекендът?",
+      "deleteConfirm": "Да изтрия ли този разговор?",
+      "delete": "Изтрий"
+    }
+  },
+  "chat": {
+    "emptyTitle": "Попитай за документите си",
+    "emptyBody": "Отговорите се появяват на потоци с кликаеми цитати <cite>[1]</cite>, които препращат към точния пасаж от източника.",
+    "placeholder": "Попитай за документите си…",
+    "inputTitle": "Enter за изпращане · Shift+Enter за нов ред",
+    "inputAria": "Задай въпрос за документите си. Enter за изпращане, Shift плюс Enter за нов ред.",
+    "send": "Изпрати",
+    "sendAria": "Изпрати въпрос",
+    "stop": "Спри",
+    "stopAria": "Спри генерирането",
+    "thinking": "Мисля…",
+    "couldntGetAnswer": "Не успях да получа отговор.",
+    "retry": "Опитай отново",
+    "citationAria": "Източник {marker}: {filename}, страница {page}. Натисни, за да видиш пасажа.",
+    "errorToast": "Не успях да получа отговор. Работи ли бекендът?"
+  },
+  "viewer": {
+    "noSourceTitle": "Няма отворен източник",
+    "noSourceBody": "Натисни документ в страничната лента, за да го прочетеш, или маркер за цитат в отговор, за да стигнеш до точния пасаж.",
+    "loadErrorTitle": "Документът не можа да се зареди",
+    "loadErrorBody": "Източникът не можа да бъде извлечен. Провери дали бекендът работи.",
+    "tryAgain": "Опитай отново",
+    "pages": "{count} страници",
+    "document": "Документ",
+    "citedPage": "Цитат · стр. {page}",
+    "source": "Източник",
+    "closeSource": "Затвори източника",
+    "noText": "Все още няма извлечен текст за този документ."
+  },
+  "auth": {
+    "notConfiguredTitle": "Удостоверяването е включено, но не е конфигурирано",
+    "notConfiguredBody": "Задай <code>NEXT_PUBLIC_SUPABASE_URL</code> и <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> в <code>frontend/.env.local</code> или задай <code>NEXT_PUBLIC_AUTH_REQUIRED=false</code>, за да работиш без вход.",
+    "loading": "Зареждане…",
+    "signInToWorkspace": "Влез в работното си пространство",
+    "createWorkspace": "Създай работно пространство",
+    "email": "Имейл",
+    "password": "Парола",
+    "signIn": "Вход",
+    "signUp": "Регистрация",
+    "noAccount": "Нямаш акаунт? ",
+    "haveAccount": "Вече имаш акаунт? ",
+    "authFailed": "Удостоверяването е неуспешно.",
+    "accountCreated": "Акаунтът е създаден. Провери имейла си за потвърждение, след което влез."
+  },
+  "toast": {
+    "dismiss": "Затвори известието"
+  }
+}

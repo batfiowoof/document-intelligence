@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   type DocumentItem,
 } from "@/app/lib/api";
 import { ThemeToggle } from "@/app/components/ThemeToggle";
+import { LanguageToggle } from "@/app/components/LanguageToggle";
 import { useAuth } from "@/app/components/AuthProvider";
 import { Skeleton } from "@/app/components/ui/Skeleton";
 import { useToast } from "@/app/components/ui/Toast";
@@ -51,11 +53,14 @@ const ALLOWED_EXT = ["pdf", "docx", "txt"];
 const MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 
 function StatusLine({ doc }: { doc: DocumentItem }) {
+  const t = useTranslations("sidebar");
   if (doc.status === "ready") {
     return (
       <span className="flex items-center gap-1 text-xs text-success">
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        Ready{doc.page_count ? ` · ${doc.page_count}p` : ""}
+        {doc.page_count
+          ? t("status.readyPages", { count: doc.page_count })
+          : t("status.ready")}
       </span>
     );
   }
@@ -63,7 +68,7 @@ function StatusLine({ doc }: { doc: DocumentItem }) {
     return (
       <span className="flex items-center gap-1 text-xs text-danger">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        <span className="truncate">{doc.error ? doc.error : "Failed"}</span>
+        <span className="truncate">{doc.error ? doc.error : t("status.failed")}</span>
       </span>
     );
   }
@@ -72,7 +77,9 @@ function StatusLine({ doc }: { doc: DocumentItem }) {
     <span className="block">
       <span className="flex items-center gap-1 text-xs text-warning">
         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
-        {processing ? `Processing… ${doc.progress}%` : "Pending…"}
+        {processing
+          ? t("status.processing", { progress: doc.progress })
+          : t("status.pending")}
       </span>
       {processing && (
         <span
@@ -112,6 +119,8 @@ export function Sidebar({
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const t = useTranslations("sidebar");
+  const tCommon = useTranslations("common");
   const { user, signOut } = useAuth();
 
   // Only show documents in the active collection (null = all documents).
@@ -155,7 +164,7 @@ export function Sidebar({
       setNewName("");
       setCreating(false);
     } catch {
-      toast({ message: "Couldn't create collection.", variant: "error" });
+      toast({ message: t("toast.createCollectionFailed"), variant: "error" });
     }
   }
 
@@ -163,14 +172,14 @@ export function Sidebar({
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     if (!ALLOWED_EXT.includes(ext)) {
       toast({
-        message: `Unsupported file type ".${ext}". Use PDF, DOCX, or TXT.`,
+        message: t("toast.unsupportedType", { ext }),
         variant: "error",
       });
       return;
     }
     if (file.size > MAX_BYTES) {
       toast({
-        message: `"${file.name}" is too large (max 25 MB).`,
+        message: t("toast.tooLarge", { name: file.name }),
         variant: "error",
       });
       return;
@@ -178,11 +187,11 @@ export function Sidebar({
     setUploading(true);
     try {
       await uploadDocument(file, activeCollectionId);
-      toast({ message: `Uploading "${file.name}"…`, variant: "success" });
+      toast({ message: t("toast.uploadingFile", { name: file.name }), variant: "success" });
       await refresh();
     } catch {
       toast({
-        message: `Upload failed for "${file.name}". Is the backend running?`,
+        message: t("toast.uploadFailed", { name: file.name }),
         variant: "error",
       });
     } finally {
@@ -194,10 +203,10 @@ export function Sidebar({
   async function onRetry(id: string) {
     try {
       await retryDocument(id);
-      toast({ message: "Re-ingesting document…", variant: "success" });
+      toast({ message: t("toast.reingesting"), variant: "success" });
       await refresh();
     } catch {
-      toast({ message: "Retry failed. Is the backend running?", variant: "error" });
+      toast({ message: t("toast.retryFailed"), variant: "error" });
     }
   }
 
@@ -215,8 +224,8 @@ export function Sidebar({
 
   function confirmDelete(id: string) {
     toast({
-      message: "Delete this conversation?",
-      action: { label: "Delete", onClick: () => onDeleteConversation(id) },
+      message: t("toast.deleteConfirm"),
+      action: { label: t("toast.delete"), onClick: () => onDeleteConversation(id) },
     });
   }
 
@@ -224,16 +233,19 @@ export function Sidebar({
     <div className="flex h-full flex-col bg-surface">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <h1 className="text-sm font-semibold text-foreground">
-          Document Intelligence
+          {tCommon("appName")}
         </h1>
-        <ThemeToggle />
+        <div className="flex items-center gap-1">
+          <LanguageToggle />
+          <ThemeToggle />
+        </div>
       </div>
 
       {/* Conversations */}
       <section className="flex min-h-0 flex-1 flex-col border-b border-border">
         <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-3">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Chats
+            {t("chats")}
           </h2>
           <button
             type="button"
@@ -241,7 +253,7 @@ export function Sidebar({
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
-            New chat
+            {t("newChat")}
           </button>
         </div>
         <ul className="flex-1 space-y-0.5 overflow-auto p-2 pt-1">
@@ -265,8 +277,8 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => confirmDelete(c.id)}
-                  aria-label={`Delete conversation: ${c.title}`}
-                  title="Delete conversation"
+                  aria-label={t("deleteConversationAria", { title: c.title })}
+                  title={t("deleteConversation")}
                   className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -281,7 +293,7 @@ export function Sidebar({
       <section className="flex min-h-0 flex-1 flex-col">
         <div className="px-3 pb-2 pt-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Documents
+            {t("documents")}
           </h2>
 
           {/* Collection selector — scopes uploads, the list, and queries. */}
@@ -298,7 +310,7 @@ export function Sidebar({
                     setNewName("");
                   }
                 }}
-                placeholder="Collection name"
+                placeholder={t("collectionName")}
                 className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               />
               <button
@@ -306,7 +318,7 @@ export function Sidebar({
                 onClick={submitCollection}
                 className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                Add
+                {t("add")}
               </button>
               <button
                 type="button"
@@ -314,7 +326,7 @@ export function Sidebar({
                   setCreating(false);
                   setNewName("");
                 }}
-                aria-label="Cancel new collection"
+                aria-label={t("cancelNewCollection")}
                 className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <X className="h-3.5 w-3.5" aria-hidden />
@@ -325,10 +337,10 @@ export function Sidebar({
               <select
                 value={activeCollectionId ?? ""}
                 onChange={(e) => onSelectCollection(e.target.value || null)}
-                aria-label="Active collection"
+                aria-label={t("activeCollection")}
                 className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <option value="">All documents</option>
+                <option value="">{t("allDocuments")}</option>
                 {collections.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -338,8 +350,8 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => setCreating(true)}
-                aria-label="New collection"
-                title="New collection"
+                aria-label={t("newCollection")}
+                title={t("newCollection")}
                 className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <Plus className="h-4 w-4" aria-hidden />
@@ -379,10 +391,10 @@ export function Sidebar({
               <UploadCloud className="h-5 w-5" aria-hidden />
             )}
             <span className="font-medium">
-              {uploading ? "Uploading…" : "Upload a document"}
+              {uploading ? t("uploading") : t("uploadDocument")}
             </span>
             <span className="text-xs text-muted-foreground">
-              Drop or click · PDF, DOCX, TXT
+              {t("dropOrClick")}
             </span>
           </button>
         </div>
@@ -398,12 +410,12 @@ export function Sidebar({
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <FileText className="h-6 w-6 text-muted-foreground" aria-hidden />
               <p className="text-sm font-medium text-foreground">
-                {activeCollectionId ? "No documents here" : "No documents yet"}
+                {activeCollectionId ? t("noDocumentsHere") : t("noDocumentsYet")}
               </p>
               <p className="text-xs text-muted-foreground">
                 {activeCollectionId
-                  ? "Upload a file while this collection is selected to add it here."
-                  : "Upload a PDF, DOCX, or TXT file to start asking questions."}
+                  ? t("noDocumentsHereDesc")
+                  : t("noDocumentsYetDesc")}
               </p>
             </div>
           ) : (
@@ -443,12 +455,12 @@ export function Sidebar({
                       <button
                         type="button"
                         onClick={() => onRetry(d.id)}
-                        aria-label={`Retry ingestion: ${d.filename}`}
-                        title="Retry ingestion"
+                        aria-label={t("retryIngestionAria", { filename: d.filename })}
+                        title={t("retryIngestion")}
                         className="absolute right-1 top-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                       >
                         <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-                        Retry
+                        {t("retry")}
                       </button>
                     )}
                   </li>
@@ -474,7 +486,7 @@ export function Sidebar({
             className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden />
-            Sign out
+            {t("signOut")}
           </button>
         </div>
       )}

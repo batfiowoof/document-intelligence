@@ -1,0 +1,112 @@
+{
+  "common": {
+    "appName": "Document Intelligence"
+  },
+  "nav": {
+    "openDocuments": "Open documents",
+    "closeDocuments": "Close documents",
+    "documents": "Documents",
+    "chatTab": "Chat",
+    "sourceTab": "Source",
+    "resizePanes": "Resize chat and source panes"
+  },
+  "language": {
+    "label": "Language: {current} (switch to {next})",
+    "en": "English",
+    "bg": "Bulgarian"
+  },
+  "theme": {
+    "system": "Theme: system (click for light)",
+    "light": "Theme: light (click for dark)",
+    "dark": "Theme: dark (click for system)"
+  },
+  "sidebar": {
+    "chats": "Chats",
+    "newChat": "New chat",
+    "deleteConversation": "Delete conversation",
+    "deleteConversationAria": "Delete conversation: {title}",
+    "documents": "Documents",
+    "allDocuments": "All documents",
+    "activeCollection": "Active collection",
+    "collectionName": "Collection name",
+    "add": "Add",
+    "cancelNewCollection": "Cancel new collection",
+    "newCollection": "New collection",
+    "uploading": "Uploading…",
+    "uploadDocument": "Upload a document",
+    "dropOrClick": "Drop or click · PDF, DOCX, TXT",
+    "noDocumentsHere": "No documents here",
+    "noDocumentsYet": "No documents yet",
+    "noDocumentsHereDesc": "Upload a file while this collection is selected to add it here.",
+    "noDocumentsYetDesc": "Upload a PDF, DOCX, or TXT file to start asking questions.",
+    "retry": "Retry",
+    "retryIngestion": "Retry ingestion",
+    "retryIngestionAria": "Retry ingestion: {filename}",
+    "signOut": "Sign out",
+    "status": {
+      "ready": "Ready",
+      "readyPages": "Ready · {count}p",
+      "failed": "Failed",
+      "processing": "Processing… {progress}%",
+      "pending": "Pending…"
+    },
+    "toast": {
+      "createCollectionFailed": "Couldn't create collection.",
+      "unsupportedType": "Unsupported file type \".{ext}\". Use PDF, DOCX, or TXT.",
+      "tooLarge": "\"{name}\" is too large (max 25 MB).",
+      "uploadingFile": "Uploading \"{name}\"…",
+      "uploadFailed": "Upload failed for \"{name}\". Is the backend running?",
+      "reingesting": "Re-ingesting document…",
+      "retryFailed": "Retry failed. Is the backend running?",
+      "deleteConfirm": "Delete this conversation?",
+      "delete": "Delete"
+    }
+  },
+  "chat": {
+    "emptyTitle": "Ask about your documents",
+    "emptyBody": "Answers stream in with clickable <cite>[1]</cite> citations that jump to the exact source passage.",
+    "placeholder": "Ask about your documents…",
+    "inputTitle": "Enter to send · Shift+Enter for a new line",
+    "inputAria": "Ask a question about your documents. Enter to send, Shift plus Enter for a new line.",
+    "send": "Send",
+    "sendAria": "Send question",
+    "stop": "Stop",
+    "stopAria": "Stop generating",
+    "thinking": "Thinking…",
+    "couldntGetAnswer": "Couldn't get an answer.",
+    "retry": "Retry",
+    "citationAria": "Source {marker}: {filename}, page {page}. Click to view passage.",
+    "errorToast": "Couldn't get an answer. Is the backend running?"
+  },
+  "viewer": {
+    "noSourceTitle": "No source open",
+    "noSourceBody": "Click a document in the sidebar to read it, or a citation marker in an answer to jump to the exact source passage.",
+    "loadErrorTitle": "Couldn't load the document",
+    "loadErrorBody": "The source couldn't be fetched. Check that the backend is running.",
+    "tryAgain": "Try again",
+    "pages": "{count} pages",
+    "document": "Document",
+    "citedPage": "Cited · p. {page}",
+    "source": "Source",
+    "closeSource": "Close source",
+    "noText": "No extracted text available for this document yet."
+  },
+  "auth": {
+    "notConfiguredTitle": "Authentication is enabled but not configured",
+    "notConfiguredBody": "Set <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in <code>frontend/.env.local</code>, or set <code>NEXT_PUBLIC_AUTH_REQUIRED=false</code> to run without login.",
+    "loading": "Loading…",
+    "signInToWorkspace": "Sign in to your workspace",
+    "createWorkspace": "Create your workspace",
+    "email": "Email",
+    "password": "Password",
+    "signIn": "Sign in",
+    "signUp": "Sign up",
+    "noAccount": "No account yet? ",
+    "haveAccount": "Already have an account? ",
+    "authFailed": "Authentication failed.",
+    "accountCreated": "Account created. Check your email to confirm, then sign in."
+  },
+  "toast": {
+    "dismiss": "Dismiss notification"
+  }
+}
