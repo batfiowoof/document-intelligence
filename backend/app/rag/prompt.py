@@ -15,6 +15,8 @@ SYSTEM_PROMPT = (
     "Citation rules:\n"
     "- After any sentence or claim supported by a passage, add its marker like [1] "
     "or [2][3].\n"
+    "- Only cite a passage that DIRECTLY supports the specific claim. Do not cite a "
+    "passage that is merely on the same topic but doesn't support what you wrote.\n"
     "- Use ONLY the passage numbers given to you. Never invent numbers.\n"
     "- Do not quote character positions, page numbers, or filenames — just the [n] "
     "markers.\n"

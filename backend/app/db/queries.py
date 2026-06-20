@@ -285,6 +285,59 @@ async def search_chunks(
     return results
 
 
+async def search_chunks_keyword(
+    org_id: str,
+    terms: list[str],
+    top_k: int,
+    collection_id: str | None = None,
+    document_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Full-text (keyword) search scoped to the org — the lexical half of hybrid
+    retrieval. Complements `search_chunks` for exact-token facts that embed poorly.
+
+    `terms` are the question's significant words (stopwords stripped upstream);
+    they're ORed into a `to_tsquery('simple', ...)` so any term matching is a hit
+    (recall over precision — the RRF fuse and floor handle ranking). Same row shape
+    as `search_chunks`, but `score` is the `ts_rank`. Empty `terms`, or an empty
+    `document_ids` scope, match nothing (fail-closed)."""
+    if not terms:
+        return []
+    tsquery = " | ".join(terms)
+    # Scope precedence mirrors search_chunks: document_ids > collection_id > org.
+    # Built dynamically (params $1=org, $2=tsquery, then scope, then LIMIT last) to
+    # avoid a 3-way SQL fork.
+    params: list[Any] = [org_id, tsquery]
+    scope = ""
+    if document_ids is not None:
+        params.append(document_ids)
+        scope = f"AND c.document_id = ANY(${len(params)}::uuid[])"
+    elif collection_id:
+        params.append(collection_id)
+        scope = f"AND d.collection_id = ${len(params)}"
+    params.append(top_k)
+    sql = f"""
+        SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
+               c.content, c.bbox, d.filename,
+               ts_rank(c.content_tsv, q) AS score
+        FROM chunks c
+        JOIN documents d ON d.id = c.document_id,
+             to_tsquery('simple', $2) AS q
+        WHERE c.org_id = $1 {scope} AND c.content_tsv @@ q
+        ORDER BY score DESC
+        LIMIT ${len(params)}
+    """
+    async with org_connection(org_id) as conn:
+        rows = await conn.fetch(sql, *params)
+    results = []
+    for r in rows:
+        d = dict(r)
+        # bbox is jsonb; asyncpg returns it as a JSON string (or None).
+        if isinstance(d.get("bbox"), str):
+            d["bbox"] = json.loads(d["bbox"])
+        results.append(d)
+    return results
+
+
 async def get_chunk(org_id: str, chunk_id: str) -> dict[str, Any] | None:
     """Fetch a single chunk by id, org-scoped (RLS). Used by the click-time
     highlight refine to re-narrow against the answer sentence."""

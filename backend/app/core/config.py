@@ -11,11 +11,18 @@ class Settings(BaseSettings):
     embed_model: str = "bge-m3"
     embed_dim: int = 1024
     # On an 8GB GPU (Windows WDDM reserves ~20%), only ~4.3GB is usable for
-    # weights, so 7b/14b won't hold alongside the embedder. qwen2.5:3b fits with
-    # room to spare. Bump to qwen2.5:7b / qwen2.5:14b on a larger GPU.
-    llm_model: str = "qwen2.5:3b"
+    # weights. qwen2.5:7b (~4.7GB q4) doesn't fully fit, so it partially offloads
+    # to CPU — slower than 3b but markedly more reliable (3b fell into context
+    # repetition loops and denied facts that were in context). `keep_alive=0` on
+    # the embedder (retrieve()) frees its VRAM before the LLM loads, helping 7b fit
+    # as much as possible. Drop back to qwen2.5:3b if the latency is unacceptable;
+    # qwen2.5:14b only on a larger GPU.
+    llm_model: str = "qwen2.5:7b"
     # Cap context so the KV cache stays small; our prompts are well under this.
     llm_num_ctx: int = 4096
+    # 1.1 is Ollama's (weak) default; 1.3 reins in repetition loops without hurting
+    # fluency or limiting answer length.
+    llm_repeat_penalty: float = 1.3
 
     # Database
     # The app connects as the limited `app_user` role (created in 0002_rls.sql),
@@ -38,6 +45,19 @@ class Settings(BaseSettings):
 
     # Retrieval
     top_k: int = 6
+    # Drop retrieved chunks whose cosine similarity to the question is below this
+    # floor, so the LLM is never handed (and never cites) off-topic passages. If
+    # nothing clears the floor the model declines instead of citing a weak chunk.
+    # Observed bge-m3 cosine for *relevant* content on real docs clusters ~0.37-0.47,
+    # so this floor is intentionally low — 0.4 was high enough to drop legitimate
+    # chunks. Keyword (hybrid) hits bypass it. Still worth tuning against a known
+    # off-topic query on your own corpus.
+    retrieval_min_score: float = 0.3
+    # Hybrid retrieval: run a lexical (full-text) search alongside the vector
+    # search and fuse them (RRF). Surfaces exact-token facts (phone, email, names,
+    # dates) that embed poorly; keyword hits bypass `retrieval_min_score`. Requires
+    # the `content_tsv` index (migration 0006_hybrid_search.sql).
+    hybrid_search: bool = True
 
     # Reranker (optional, cloud) — off by default so the stack stays fully local.
     # When enabled (and a key is set), retrieval fetches a wider candidate set and

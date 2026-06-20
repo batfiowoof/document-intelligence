@@ -58,7 +58,8 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
             yield {
                 "event": "token",
                 "data": json.dumps(
-                    "I don't have any documents to answer from yet."
+                    "I couldn't find anything in the provided documents relevant "
+                    "to your question."
                 ),
             }
             yield {"event": "done", "data": "{}"}

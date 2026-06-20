@@ -54,7 +54,13 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": True,
-            "options": {"temperature": temperature, "num_ctx": settings.llm_num_ctx},
+            "options": {
+                "temperature": temperature,
+                "num_ctx": settings.llm_num_ctx,
+                # Discourage verbatim repetition loops (the 3B model would echo the
+                # context block several times before answering). Does not cap length.
+                "repeat_penalty": settings.llm_repeat_penalty,
+            },
         }
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
