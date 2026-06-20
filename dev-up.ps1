@@ -14,7 +14,7 @@
 #      worker, frontend, redis, all pointed at the host Supabase (AUTH_REQUIRED).
 #
 # Ollama still runs on the HOST (for the GPU): `ollama serve` with bge-m3 +
-# qwen2.5:3b pulled. Tear everything down with ./dev-down.ps1.
+# qwen2.5:7b pulled. Tear everything down with ./dev-down.ps1.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -29,7 +29,7 @@ if ($LASTEXITCODE -ne 0) {
 try {
   Invoke-WebRequest -Uri "http://localhost:11434/api/tags" -TimeoutSec 2 -UseBasicParsing *> $null
 } catch {
-  Write-Warning "Ollama not reachable on :11434. Run 'ollama serve' (with bge-m3 + qwen2.5:3b pulled) or ingestion/answers will fail."
+  Write-Warning "Ollama not reachable on :11434. Run 'ollama serve' (with bge-m3 + qwen2.5:7b pulled) or ingestion/answers will fail."
 }
 
 Write-Host "==> Starting local Supabase (auth + db; slimmed stack)..." -ForegroundColor Cyan

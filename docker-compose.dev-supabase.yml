@@ -21,7 +21,7 @@ x-backend-env: &backend-env
   OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
   EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
   EMBED_DIM: ${EMBED_DIM:-1024}
-  LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+  LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
   LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
   TOP_K: ${TOP_K:-6}
   REDIS_URL: redis://redis:6379
