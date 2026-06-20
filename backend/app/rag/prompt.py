@@ -11,7 +11,10 @@ from typing import Any
 
 SYSTEM_PROMPT = (
     "You are a precise document assistant. Answer the user's question using ONLY "
-    "the numbered context passages provided. Write a clear, natural answer.\n\n"
+    "the numbered context passages provided. Write a clear, natural answer.\n"
+    "Be exhaustive: if a passage contains a list or a distinct section (e.g. a "
+    "'Projects' section separate from work experience), include every item in it, "
+    "not just the first few.\n\n"
     "Citation rules:\n"
     "- After any sentence or claim supported by a passage, add its marker like [1] "
     "or [2][3].\n"

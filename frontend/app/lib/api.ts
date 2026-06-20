@@ -37,6 +37,9 @@ export interface Citation {
   char_end: number;
   score: number;
   snippet: string;
+  /** Full chunk text — used client-side to suppress citation chips whose passage
+   * doesn't lexically overlap the claim sentence. */
+  content: string;
   /** Highlight rects over the rendered PDF; null for docx/txt / legacy chunks. */
   bbox: BBoxRect[] | null;
 }

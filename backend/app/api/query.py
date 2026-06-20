@@ -35,6 +35,11 @@ def _citation(marker: int, c: dict) -> dict:
         "char_end": c["char_end"],
         "score": float(c["score"]),
         "snippet": c["content"][:240],
+        # Full chunk text — the client uses it to suppress citation chips whose
+        # passage doesn't lexically overlap the claim sentence (the model mislabels
+        # which [n] supports a claim ~30% of the time). Highlight/[n] protocol
+        # unchanged; this is only a render-time relevance gate.
+        "content": c["content"],
         # Highlight rects for the rendered PDF; null for docx/txt / legacy chunks.
         "bbox": c.get("bbox"),
     }

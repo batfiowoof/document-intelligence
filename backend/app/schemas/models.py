@@ -47,4 +47,5 @@ class Citation(BaseModel):
     char_end: int
     score: float
     snippet: str
+    content: str
     bbox: list[dict[str, Any]] | None = None
