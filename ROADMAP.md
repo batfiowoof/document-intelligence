@@ -121,3 +121,59 @@ Supabase (DB/storage/auth) · Upstash (Redis).
 - **Error retries — ✅ done.** `POST /documents/{id}/retry` requeues a *failed*
   document (reuses the stored bytes via `storage_path`), resetting it to
   `pending`; the sidebar shows a **Retry** button on failed docs.
+
+## Post-launch findings — citation accuracy session
+
+Captured while debugging a real citation bug: the local model mislabeled which
+`[n]` supported a claim, so a citation highlighted the orphan fragment
+*"to backend services"* instead of the bullet it quoted. Root cause was the
+`CHUNK_OVERLAP=150` duplicating a passage across two chunks, with the model
+pointing at the overlap-tail copy.
+
+### Shipped (committed) — citation resolution (`frontend/app/components/Chat.tsx`)
+- **Re-routing.** Each `[n]` chip now resolves to the retrieved chunk whose
+  passage best overlaps the claim sentence (margin-guarded so a near-tie keeps
+  the model's labeled chunk), not blindly the model's marker. Display numbers
+  re-keyed by resolved `chunk_id`.
+- **Adjacent-duplicate collapse.** A claim the model hedges with `[2][3]` that
+  re-route to the same source renders as a single chip.
+- Render-time only; the inline-`[n]` marker protocol is unchanged.
+
+### Open correctness bugs
+- **Chunker starts chunks mid-word** (`backend/app/ingestion/chunker.py:115`).
+  The chunk *end* snaps to whitespace (`rfind(" ")`, line 88) but the next
+  *start* (`end - CHUNK_OVERLAP`) does not — chunks begin `"ucation…"`,
+  `"buted…"`. Hurts embeddings and creates the orphan-fragment overlap tail.
+  Fix: advance `start` to the next whitespace boundary, clamped under `end`, and
+  keep `content == text[char_start:char_end]` exact. **Requires a re-ingest /
+  re-embed of every document** — not a silent migration.
+- **Relevance gate crashes on legacy citations without `content`.** The
+  `toLowerCase` console error on load is `keywords(citation.content)` hitting
+  `undefined` for conversations persisted before the `content` field existed.
+  Fix: null-safe `keywords()` + treat missing `content` as zero-overlap (fall
+  back to the labeled chunk). Cheap, no re-ingest.
+
+### Quality follow-ups (build on already-done work)
+- **Citation-accuracy eval harness.** No harness exists. Fix a set of
+  (question → expected source line) pairs and assert the resolved citation's
+  char range intersects the expected line, so retrieval/prompt/model changes are
+  measured, not guessed.
+- **Enable reranking by default / go local.** The Cohere reranker (step 4) is
+  done but opt-in and cloud. Reranking would have surfaced the full-bullet chunk
+  above the orphan tail here — consider a local cross-encoder to keep the fully
+  local promise while improving ordering.
+- **Boundary-aware chunking.** Beyond the mid-word fix, prefer splitting on
+  blank-line / bullet (`•`) / heading boundaries so a bullet or paragraph is
+  never cut across two chunks — removes most of the duplicate-passage problem
+  that forces re-routing.
+- **Multi-line highlight merge.** The query-time narrowing (done) picks one
+  newline-delimited line; PDF line-wrapping means a bullet highlights only its
+  first visual line. Merge consecutive lines of the same bullet/sentence so the
+  highlight covers the whole claim.
+
+### Testing gap
+Coverage today is **only** `backend/tests/test_rls_isolation.py`; **no frontend
+tests at all** and nothing for ingestion/chunking/retrieval/highlighting.
+Highest-value additions: chunker offset/word-boundary invariants,
+`narrow_to_sentence` (orphan-fragment case), and `AnswerText` resolution
+(re-routing margin, display numbering, duplicate-collapse, null-`content`).
