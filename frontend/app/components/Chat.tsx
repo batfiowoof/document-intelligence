@@ -71,6 +71,38 @@ function overlap(a: Set<string>, b: Set<string>): number {
  * (measured: precision ~70% → ~86%, ~14% of correct citations lost). */
 const CITATION_MIN_OVERLAP = 2;
 
+/** When the model labels a claim with one `[n]` but the supporting text actually
+ * lives in a *different* retrieved chunk (common: the 150-char chunk overlap
+ * duplicates a passage across two chunks, and the model points at the tail copy
+ * that only holds an orphan fragment), re-route the chip to the chunk whose
+ * passage best matches the claim. Only override the model's chunk when another
+ * one wins by at least this keyword margin — a near-tie keeps the model's choice
+ * so we never send the user somewhere the model didn't point without clear cause. */
+const REROUTE_MARGIN = 3;
+
+/** Resolve which retrieved chunk a marker's chip should point at. Defaults to the
+ * model-labeled chunk, but re-routes to a clearly-better-overlapping chunk among
+ * all retrieved citations (see `REROUTE_MARGIN`). */
+function resolveCitation(
+  labeled: Citation,
+  claim: string,
+  citations: Citation[],
+): Citation {
+  const claimKw = keywords(claim);
+  const labeledScore = overlap(claimKw, keywords(labeled.content));
+  let best = labeled;
+  let bestScore = labeledScore;
+  for (const c of citations) {
+    if (c === labeled) continue;
+    const s = overlap(claimKw, keywords(c.content));
+    if (s > bestScore) {
+      best = c;
+      bestScore = s;
+    }
+  }
+  return bestScore - labeledScore >= REROUTE_MARGIN ? best : labeled;
+}
+
 function AnswerText({
   text,
   citations,
@@ -99,27 +131,59 @@ function AnswerText({
     number,
     { citation: Citation; display: number; claim: string }
   >();
-  const displayByMarker = new Map<number, number>();
+  // Keyed by the *resolved* chunk id (not the raw marker) so two prose markers
+  // that re-route to the same chunk collapse to one display number (academic
+  // style), and a re-routed chip reuses the number of an earlier chip on its
+  // chunk.
+  const displayByChunk = new Map<string, number>();
   let counter = 0;
   for (let i = 1; i < parts.length; i += 2) {
     const marker = Number(parts[i]);
-    const citation = byMarker.get(marker);
+    const labeled = byMarker.get(marker);
     // The model occasionally invents an out-of-range marker (e.g. [4] when only
     // 3 passages exist) — it resolves to no citation, so drop it.
-    if (!citation) continue;
+    if (!labeled) continue;
     const claim = answerSentenceBefore(parts, i);
+    // Re-route the chip to the chunk that actually supports the claim when the
+    // model mislabeled it (see resolveCitation), then relevance-gate the result.
+    const citation = resolveCitation(labeled, claim, citations);
     // Relevance gate: hide a chip whose passage doesn't lexically support the
     // claim sentence — the local model frequently cites the wrong `[n]`.
     if (
       overlap(keywords(claim), keywords(citation.content)) < CITATION_MIN_OVERLAP
     )
       continue;
-    let display = displayByMarker.get(marker);
+    let display = displayByChunk.get(citation.chunk_id);
     if (display === undefined) {
       display = ++counter;
-      displayByMarker.set(marker, display);
+      displayByChunk.set(citation.chunk_id, display);
     }
     rendered.set(i, { citation, display, claim });
+  }
+
+  // Collapse runs of adjacent markers that resolve to the same source. The model
+  // often hedges a single claim with two markers (e.g. "[1][3]") that — because
+  // the chunk overlap duplicates a passage across chunks — re-route to the same
+  // chunk and share a display number. Rendering "[1][1]" is just noise, so when
+  // consecutive rendered chips have the same display number and only whitespace
+  // separates them in the prose, keep the first and drop the rest.
+  const markerIdx: number[] = [];
+  for (let i = 1; i < parts.length; i += 2) if (rendered.has(i)) markerIdx.push(i);
+  let lastKept = markerIdx[0];
+  for (let k = 1; k < markerIdx.length; k++) {
+    const cur = markerIdx[k];
+    // Visible prose between the last kept chip and this one — even (text) parts
+    // only, so a collapsed marker's bare digit doesn't count as separating text.
+    let between = "";
+    for (let j = lastKept + 1; j < cur; j++) if (j % 2 === 0) between += parts[j];
+    if (
+      between.trim() === "" &&
+      rendered.get(lastKept)!.display === rendered.get(cur)!.display
+    ) {
+      rendered.delete(cur);
+    } else {
+      lastKept = cur;
+    }
   }
 
   return (
