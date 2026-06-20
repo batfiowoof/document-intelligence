@@ -20,6 +20,7 @@ import {
   type Citation,
   type Collection,
   type DocumentItem,
+  type HistoryTurn,
 } from "@/app/lib/api";
 import type { Message } from "@/app/lib/useConversations";
 import { Button } from "@/app/components/ui/Button";
@@ -81,40 +82,65 @@ function AnswerText({
 }) {
   const t = useTranslations("chat");
   const byMarker = new Map(citations.map((c) => [c.marker, c]));
+  // The model often wraps a marker in prose parentheses, e.g. "([1])" or
+  // "([2][3])". Strip a paren that wraps *only* citation markers so chips don't
+  // render as "(1)"; other parentheses are left untouched.
+  const cleaned = text.replace(/\(\s*(\[\d+\](?:\s*\[\d+\])*)\s*\)/g, "$1");
   // Split on [n] markers, keeping the captured number.
-  const parts = text.split(/\[(\d+)\]/g);
+  const parts = cleaned.split(/\[(\d+)\]/g);
+
+  // Pre-pass: decide which marker parts actually render and assign incremental,
+  // first-appearance display numbers. The raw `marker` is the chunk's retrieval
+  // rank, so it comes out repeated / out of order (1, 1, 2, 2, 3); here each
+  // distinct source gets the next number in reading order, and a source cited
+  // again reuses its number (academic style). Validity + relevance gates run
+  // here so only rendered chips consume a number.
+  const rendered = new Map<
+    number,
+    { citation: Citation; display: number; claim: string }
+  >();
+  const displayByMarker = new Map<number, number>();
+  let counter = 0;
+  for (let i = 1; i < parts.length; i += 2) {
+    const marker = Number(parts[i]);
+    const citation = byMarker.get(marker);
+    // The model occasionally invents an out-of-range marker (e.g. [4] when only
+    // 3 passages exist) — it resolves to no citation, so drop it.
+    if (!citation) continue;
+    const claim = answerSentenceBefore(parts, i);
+    // Relevance gate: hide a chip whose passage doesn't lexically support the
+    // claim sentence — the local model frequently cites the wrong `[n]`.
+    if (
+      overlap(keywords(claim), keywords(citation.content)) < CITATION_MIN_OVERLAP
+    )
+      continue;
+    let display = displayByMarker.get(marker);
+    if (display === undefined) {
+      display = ++counter;
+      displayByMarker.set(marker, display);
+    }
+    rendered.set(i, { citation, display, claim });
+  }
+
   return (
     <>
       {parts.map((part, i) => {
         if (i % 2 === 1) {
-          const marker = Number(part);
-          const citation = byMarker.get(marker);
-          // The model occasionally invents an out-of-range marker (e.g. [4] when
-          // only 3 passages exist). It resolves to no citation, so drop it rather
-          // than render a broken literal "[4]". (The [n] protocol is unchanged —
-          // valid markers still resolve and stream as before.)
-          if (!citation) return null;
-          const claim = answerSentenceBefore(parts, i);
-          // Relevance gate: hide a chip whose passage doesn't lexically support the
-          // claim sentence — the local model frequently cites the wrong `[n]`.
-          if (
-            overlap(keywords(claim), keywords(citation.content)) <
-            CITATION_MIN_OVERLAP
-          )
-            return null;
+          const info = rendered.get(i);
+          if (!info) return null;
+          const { citation, display, claim } = info;
           return (
             <button
               key={i}
               onClick={() => onCite(citation, claim)}
               aria-label={t("citationAria", {
-                marker,
+                marker: display,
                 filename: citation.filename,
                 page: citation.page,
               })}
-              title={`${citation.filename} · p.${citation.page}\n${citation.snippet}`}
               className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-citation px-1.5 align-[0.05em] text-xs font-semibold text-citation-foreground transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              {marker}
+              {display}
             </button>
           );
         }
@@ -358,6 +384,17 @@ function ScopePicker({
   );
 }
 
+/** Client-side cap on how many prior turns to send (the backend re-bounds by a
+ * num_ctx-derived char budget). Drops empty placeholders and errored turns so the
+ * backend's condense + answer calls never see malformed input. */
+const MAX_HISTORY_MESSAGES = 12;
+function buildHistory(messages: Message[]): HistoryTurn[] {
+  return messages
+    .filter((m) => m.content.trim() && !m.error)
+    .slice(-MAX_HISTORY_MESSAGES)
+    .map((m) => ({ role: m.role, content: m.content }));
+}
+
 export function Chat({
   messages,
   setMessages,
@@ -375,6 +412,9 @@ export function Chat({
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const lastQuestionRef = useRef("");
+  // History sent with the in-flight question — captured at send time and reused on
+  // retry so the retried turn never includes itself.
+  const historyRef = useRef<HistoryTurn[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const toast = useToast();
@@ -409,7 +449,7 @@ export function Chat({
     });
   }, [messages, reduceMotion]);
 
-  async function ask(question: string) {
+  async function ask(question: string, history: HistoryTurn[]) {
     setBusy(true);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -425,6 +465,7 @@ export function Chat({
         },
         ctrl.signal,
         documentIds,
+        history,
       );
     } catch {
       setBusy(false);
@@ -447,19 +488,21 @@ export function Chat({
     if (!question || busy || scopeEmpty) return;
     setInput("");
     lastQuestionRef.current = question;
+    // Capture history from the completed turns BEFORE appending the new pair.
+    historyRef.current = buildHistory(messages);
     setMessages((m) => [
       ...m,
       { role: "user", content: question },
       { role: "assistant", content: "", citations: [] },
     ]);
-    ask(question);
+    ask(question, historyRef.current);
   }
 
   function retry() {
     const question = lastQuestionRef.current;
     if (!question || busy || scopeEmpty) return;
     updateLast((msg) => ({ ...msg, content: "", citations: [], error: false }));
-    ask(question);
+    ask(question, historyRef.current);
   }
 
   function stop() {

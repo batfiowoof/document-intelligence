@@ -18,8 +18,20 @@ class Settings(BaseSettings):
     # as much as possible. Drop back to qwen2.5:3b if the latency is unacceptable;
     # qwen2.5:14b only on a larger GPU.
     llm_model: str = "qwen2.5:7b"
-    # Cap context so the KV cache stays small; our prompts are well under this.
-    llm_num_ctx: int = 4096
+    # Context window. qwen2.5:7b supports up to 32768 natively; 8192 is the safe
+    # value on the 8GB GPU — the KV cache is allocated for the full num_ctx up
+    # front (~57KB/token → ~470MB at 8192, only ~0.25GB more than 4096), leaving
+    # headroom for conversation history without OOM. Raise via LLM_NUM_CTX on a
+    # bigger GPU / smaller model.
+    llm_num_ctx: int = 8192
+    # Tokens reserved for the generated answer when budgeting how much chat history
+    # fits in the prompt (see app/rag/prompt.py). Subtracted from the window so a
+    # long answer can't be front-truncated into dropping the citation rules.
+    answer_reserve_tokens: int = 1024
+    # Secondary, cheap cap on how many prior turns to consider — the real bound is
+    # the num_ctx-derived char budget in build_messages(). Keeps pathological chats
+    # from doing needless work.
+    chat_history_messages: int = 12
     # 1.1 is Ollama's (weak) default; 1.3 reins in repetition loops without hurting
     # fluency or limiting answer length.
     llm_repeat_penalty: float = 1.3

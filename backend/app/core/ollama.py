@@ -42,6 +42,39 @@ class OllamaClient:
     ) -> list[float]:
         return (await self.embed([text], model=model, keep_alive=keep_alive))[0]
 
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        model: str | None = None,
+        temperature: float = 0.0,
+        num_predict: int | None = None,
+    ) -> str:
+        """Non-streaming chat — returns the full assistant message as one string.
+
+        Used for short utility generations (e.g. condensing a follow-up into a
+        standalone search query) where streaming buys nothing. `num_predict` caps
+        the output length to keep such calls cheap.
+        """
+        model = model or settings.llm_model
+        options: dict = {
+            "temperature": temperature,
+            "num_ctx": settings.llm_num_ctx,
+            "repeat_penalty": settings.llm_repeat_penalty,
+        }
+        if num_predict is not None:
+            options["num_predict"] = num_predict
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": options,
+        }
+        async with httpx.AsyncClient(timeout=None) as client:
+            resp = await client.post(f"{self.base_url}/api/chat", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        return data.get("message", {}).get("content", "")
+
     async def chat_stream(
         self,
         messages: list[dict[str, str]],

@@ -1,12 +1,21 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 
 class CollectionCreate(BaseModel):
     name: str
+
+
+class ChatTurn(BaseModel):
+    """One prior turn of the conversation, sent so retrieval + answering can be
+    history-aware. The assistant's `[n]` markers (stale numbering) are stripped
+    server-side before the turn reaches the LLM (see app/rag/prompt.py)."""
+
+    role: Literal["user", "assistant"]
+    content: str
 
 
 class QueryRequest(BaseModel):
@@ -17,6 +26,9 @@ class QueryRequest(BaseModel):
     # collection_id when present.
     document_ids: list[str] | None = None
     top_k: int | None = None
+    # Prior conversation turns, oldest→newest. Empty/None = a fresh question
+    # (behaviour identical to the original stateless flow).
+    history: list[ChatTurn] | None = None
 
 
 class RefineHighlightRequest(BaseModel):

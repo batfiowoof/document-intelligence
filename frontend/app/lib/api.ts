@@ -177,11 +177,18 @@ interface StreamHandlers {
  * POST /query and consume the SSE stream. Native EventSource only supports GET,
  * so we read the response body and parse `event:`/`data:` frames by hand.
  */
+/** A prior conversation turn sent for history-aware retrieval + answering. */
+export interface HistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export async function streamQuery(
   question: string,
   handlers: StreamHandlers,
   signal?: AbortSignal,
   documentIds?: string[],
+  history?: HistoryTurn[],
 ): Promise<void> {
   const res = await fetch(`${API_URL}/query`, {
     method: "POST",
@@ -191,6 +198,8 @@ export async function streamQuery(
       // Scope the query to this chat's documents. Omit entirely for legacy chats
       // (documentIds undefined) so the backend searches all the org's docs.
       ...(documentIds ? { document_ids: documentIds } : {}),
+      // Prior turns so the backend can resolve follow-ups (retrieval + answer).
+      ...(history && history.length ? { history } : {}),
     }),
     signal,
   });

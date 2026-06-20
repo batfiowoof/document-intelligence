@@ -26,7 +26,11 @@ x-backend-env: &backend-env
   EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
   EMBED_DIM: ${EMBED_DIM:-1024}
   LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
-  LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
+  # 8192 is safe on the 8GB GPU and leaves room for conversation history; raise on
+  # a bigger GPU / smaller model. Lower if the LLM starts offloading to CPU.
+  LLM_NUM_CTX: ${LLM_NUM_CTX:-8192}
+  ANSWER_RESERVE_TOKENS: ${ANSWER_RESERVE_TOKENS:-1024}
+  CHAT_HISTORY_MESSAGES: ${CHAT_HISTORY_MESSAGES:-12}
   DEV_ORG_ID: ${DEV_ORG_ID:-00000000-0000-0000-0000-000000000001}
   SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
   TOP_K: ${TOP_K:-6}

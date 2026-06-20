@@ -16,6 +16,7 @@ from sse_starlette.sse import EventSourceResponse
 from app.core.auth import get_org_id
 from app.core.ollama import ollama
 from app.db import queries
+from app.rag.condense import condense_question
 from app.rag.highlight import narrow_to_sentence
 from app.rag.prompt import build_messages
 from app.rag.retrieval import retrieve
@@ -47,9 +48,13 @@ def _citation(marker: int, c: dict) -> dict:
 
 @router.post("")
 async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
+    history = [t.model_dump() for t in (body.history or [])]
+    # Rewrite a follow-up into a standalone query so retrieval matches it; no-op
+    # (returns body.question) when there's no history.
+    search_q = await condense_question(body.question, history)
     chunks = await retrieve(
         org_id,
-        body.question,
+        search_q,
         body.collection_id,
         body.top_k,
         document_ids=body.document_ids,
@@ -70,7 +75,7 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
             yield {"event": "done", "data": "{}"}
             return
 
-        messages = build_messages(body.question, chunks)
+        messages = build_messages(body.question, chunks, history=history)
         async for delta in ollama.chat_stream(messages):
             yield {"event": "token", "data": json.dumps(delta)}
 
