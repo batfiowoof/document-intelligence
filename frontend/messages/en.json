@@ -83,7 +83,19 @@
     "couldntGetAnswer": "Couldn't get an answer.",
     "retry": "Retry",
     "citationAria": "Source {marker}: {filename}, page {page}. Click to view passage.",
-    "errorToast": "Couldn't get an answer. Is the backend running?"
+    "errorToast": "Couldn't get an answer. Is the backend running?",
+    "scopeAllDocuments": "All documents",
+    "scopeSelect": "Select documents",
+    "scopeCount": "{count, plural, one {# document} other {# documents}}",
+    "scopeButtonAria": "Documents in this chat — click to choose",
+    "scopePopoverTitle": "Documents in this chat",
+    "scopePopoverHint": "Only the selected documents are searched.",
+    "scopeEmpty": "No documents ready yet. Upload one in the sidebar to get started.",
+    "scopeLoading": "Loading documents…",
+    "scopeLoadError": "Couldn't load documents.",
+    "scopeHint": "Attach at least one document to start.",
+    "scopeUngrouped": "Ungrouped",
+    "scopeCollectionToggleAria": "Toggle all documents in {name}"
   },
   "viewer": {
     "noSourceTitle": "No source open",

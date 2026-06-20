@@ -42,7 +42,13 @@ def _citation(marker: int, c: dict) -> dict:
 
 @router.post("")
 async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
-    chunks = await retrieve(org_id, body.question, body.collection_id, body.top_k)
+    chunks = await retrieve(
+        org_id,
+        body.question,
+        body.collection_id,
+        body.top_k,
+        document_ids=body.document_ids,
+    )
 
     async def event_gen():
         citations = [_citation(i + 1, c) for i, c in enumerate(chunks)]

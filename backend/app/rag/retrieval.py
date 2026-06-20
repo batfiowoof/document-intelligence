@@ -15,6 +15,7 @@ async def retrieve(
     question: str,
     collection_id: str | None = None,
     top_k: int | None = None,
+    document_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     final_k = top_k or settings.top_k
 
@@ -32,6 +33,7 @@ async def retrieve(
         query_embedding=query_embedding,
         top_k=fetch_k,
         collection_id=collection_id,
+        document_ids=document_ids,
     )
     if use_rerank:
         chunks = await rerank(question, chunks, top_n=final_k)

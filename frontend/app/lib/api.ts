@@ -178,14 +178,16 @@ export async function streamQuery(
   question: string,
   handlers: StreamHandlers,
   signal?: AbortSignal,
-  collectionId?: string | null,
+  documentIds?: string[],
 ): Promise<void> {
   const res = await fetch(`${API_URL}/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify({
       question,
-      ...(collectionId ? { collection_id: collectionId } : {}),
+      // Scope the query to this chat's documents. Omit entirely for legacy chats
+      // (documentIds undefined) so the backend searches all the org's docs.
+      ...(documentIds ? { document_ids: documentIds } : {}),
     }),
     signal,
   });

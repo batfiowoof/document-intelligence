@@ -12,6 +12,10 @@ class CollectionCreate(BaseModel):
 class QueryRequest(BaseModel):
     question: str
     collection_id: str | None = None
+    # Per-chat document scope: restrict retrieval to these documents. None = all
+    # the org's documents (legacy/unscoped chats). Takes precedence over
+    # collection_id when present.
+    document_ids: list[str] | None = None
     top_k: int | None = None
 
 

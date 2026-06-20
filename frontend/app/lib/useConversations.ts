@@ -16,6 +16,10 @@ export interface StoredConversation {
   id: string;
   title: string;
   messages: Message[];
+  /** Documents this chat is scoped to. New chats start `[]` (must pick before
+   *  sending). Legacy chats persisted before this field exists load as
+   *  `undefined`, which means "query all documents" (backward compatible). */
+  documentIds?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -29,6 +33,7 @@ function emptyConversation(): StoredConversation {
     id: crypto.randomUUID(),
     title: NEW_CHAT_TITLE,
     messages: [],
+    documentIds: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -123,6 +128,31 @@ export function useConversations() {
     [activeId],
   );
 
+  const setActiveDocumentIds = useCallback(
+    (ids: string[]) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === activeId
+            ? { ...c, documentIds: ids, updatedAt: Date.now() }
+            : c,
+        ),
+      );
+    },
+    [activeId],
+  );
+
+  // Prune a deleted document's id from every chat's scope so a query can't
+  // silently target a doc that no longer exists.
+  const removeDocumentEverywhere = useCallback((docId: string) => {
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.documentIds?.includes(docId)
+          ? { ...c, documentIds: c.documentIds.filter((id) => id !== docId) }
+          : c,
+      ),
+    );
+  }, []);
+
   const newConversation = useCallback(() => {
     setConversations((prev) => {
       // Reuse an existing untouched "New chat" instead of piling up empties.
@@ -163,6 +193,8 @@ export function useConversations() {
     active,
     hydrated,
     setActiveMessages,
+    setActiveDocumentIds,
+    removeDocumentEverywhere,
     newConversation,
     selectConversation,
     deleteConversation,

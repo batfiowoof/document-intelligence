@@ -216,11 +216,33 @@ async def search_chunks(
     query_embedding: list[float],
     top_k: int,
     collection_id: str | None = None,
+    document_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Vector similarity search (cosine) scoped to the org."""
+    """Vector similarity search (cosine) scoped to the org.
+
+    When `document_ids` is given the search is restricted to those documents (the
+    per-chat scope); it takes precedence over `collection_id`. An empty list
+    matches no rows (fail-closed)."""
     vec = np.array(query_embedding, dtype=np.float32)
     async with org_connection(org_id) as conn:
-        if collection_id:
+        if document_ids is not None:
+            rows = await conn.fetch(
+                """
+                SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
+                       c.content, c.bbox, d.filename,
+                       1 - (c.embedding <=> $2) AS score
+                FROM chunks c
+                JOIN documents d ON d.id = c.document_id
+                WHERE c.org_id = $1 AND c.document_id = ANY($4::uuid[])
+                ORDER BY c.embedding <=> $2
+                LIMIT $3
+                """,
+                org_id,
+                vec,
+                top_k,
+                document_ids,
+            )
+        elif collection_id:
             rows = await conn.fetch(
                 """
                 SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,

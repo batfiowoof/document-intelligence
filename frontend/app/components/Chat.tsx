@@ -1,12 +1,29 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { motion, useReducedMotion } from "framer-motion";
-import { MessagesSquare, RotateCw, Send, Square } from "lucide-react";
-import { streamQuery, type Citation } from "@/app/lib/api";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import {
+  Check,
+  ChevronDown,
+  Files,
+  MessagesSquare,
+  Minus,
+  RotateCw,
+  Send,
+  Square,
+} from "lucide-react";
+import {
+  listCollections,
+  listDocuments,
+  streamQuery,
+  type Citation,
+  type Collection,
+  type DocumentItem,
+} from "@/app/lib/api";
 import type { Message } from "@/app/lib/useConversations";
 import { Button } from "@/app/components/ui/Button";
+import { cn } from "@/app/components/ui/cn";
 import { useToast } from "@/app/components/ui/Toast";
 
 /** The answer sentence ending at the marker token `parts[i]` — the prose the
@@ -67,16 +84,252 @@ function AnswerText({
   );
 }
 
+/**
+ * Header control that scopes the active chat to a set of documents. `documentIds`
+ * is the chat's stored scope: `undefined` = legacy "all documents", `[]` = a new
+ * chat that hasn't picked yet, otherwise the attached ids. Toggling a checkbox
+ * replaces the scope via `onChange`. Ready documents are fetched on open.
+ */
+function ScopePicker({
+  documentIds,
+  onChange,
+}: {
+  documentIds: string[] | undefined;
+  onChange: (ids: string[]) => void;
+}) {
+  const t = useTranslations("chat");
+  const reduceMotion = useReducedMotion();
+  const [open, setOpen] = useState(false);
+  const [docs, setDocs] = useState<DocumentItem[] | null>(null);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [error, setError] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  // Fetch the org's ready documents + collections whenever the popover opens.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale error before refetch on open
+    setError(false);
+    Promise.all([listDocuments(), listCollections()])
+      .then(([allDocs, cols]) => {
+        if (cancelled) return;
+        setDocs(allDocs.filter((d) => d.status === "ready"));
+        setCollections(cols);
+      })
+      .catch(() => !cancelled && setError(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  // Close on outside click or Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const selected = new Set(documentIds ?? []);
+  const label =
+    documentIds === undefined
+      ? t("scopeAllDocuments")
+      : documentIds.length === 0
+        ? t("scopeSelect")
+        : t("scopeCount", { count: documentIds.length });
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onChange([...next]);
+  }
+
+  // Bucket ready docs under their collection (in collection order), with an
+  // "Ungrouped" group last for docs that have no collection. Empty collections
+  // are omitted — there's nothing to attach.
+  const groups = useMemo(() => {
+    if (!docs) return [];
+    const byCol = new Map<string | null, DocumentItem[]>();
+    for (const d of docs) {
+      const list = byCol.get(d.collection_id);
+      if (list) list.push(d);
+      else byCol.set(d.collection_id, [d]);
+    }
+    const result: { id: string | null; name: string; docs: DocumentItem[] }[] = [];
+    for (const c of collections) {
+      const ds = byCol.get(c.id);
+      if (ds?.length) result.push({ id: c.id, name: c.name, docs: ds });
+    }
+    const ungrouped = byCol.get(null);
+    if (ungrouped?.length)
+      result.push({ id: null, name: t("scopeUngrouped"), docs: ungrouped });
+    return result;
+  }, [docs, collections, t]);
+
+  // Add every doc in a group if not all are selected; otherwise remove them all.
+  function toggleGroup(groupDocs: DocumentItem[]) {
+    const ids = groupDocs.map((d) => d.id);
+    const allSelected = ids.every((id) => selected.has(id));
+    const next = new Set(selected);
+    for (const id of ids) {
+      if (allSelected) next.delete(id);
+      else next.add(id);
+    }
+    onChange([...next]);
+  }
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={t("scopeButtonAria")}
+        className={cn(
+          "inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium transition-colors",
+          "hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+          documentIds?.length === 0 ? "text-accent" : "text-foreground",
+        )}
+      >
+        <Files className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{label}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="dialog"
+            aria-label={t("scopePopoverTitle")}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.15, ease: "easeOut" }}
+            className="absolute left-0 top-full z-50 mt-1 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-surface shadow-xl"
+          >
+            <div className="border-b border-border px-3 py-2">
+              <p className="text-xs font-semibold text-foreground">
+                {t("scopePopoverTitle")}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("scopePopoverHint")}
+              </p>
+            </div>
+            <div className="max-h-64 overflow-auto py-1">
+              {error ? (
+                <p className="px-3 py-3 text-xs text-danger">{t("scopeLoadError")}</p>
+              ) : docs === null ? (
+                <p className="px-3 py-3 text-xs text-muted-foreground">
+                  {t("scopeLoading")}
+                </p>
+              ) : docs.length === 0 ? (
+                <p className="px-3 py-3 text-xs text-muted-foreground">
+                  {t("scopeEmpty")}
+                </p>
+              ) : (
+                groups.map((g) => {
+                  const ids = g.docs.map((d) => d.id);
+                  const selCount = ids.filter((id) => selected.has(id)).length;
+                  const groupState =
+                    selCount === 0
+                      ? "none"
+                      : selCount === ids.length
+                        ? "all"
+                        : "some";
+                  return (
+                    <Fragment key={g.id ?? "__ungrouped__"}>
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={
+                          groupState === "all"
+                            ? true
+                            : groupState === "some"
+                              ? "mixed"
+                              : false
+                        }
+                        aria-label={t("scopeCollectionToggleAria", { name: g.name })}
+                        onClick={() => toggleGroup(g.docs)}
+                        className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:bg-surface-muted"
+                      >
+                        <span
+                          className={cn(
+                            "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
+                            groupState === "none"
+                              ? "border-border bg-background"
+                              : "border-accent bg-accent text-accent-foreground",
+                          )}
+                          aria-hidden
+                        >
+                          {groupState === "all" && (
+                            <Check className="h-3 w-3" strokeWidth={3} />
+                          )}
+                          {groupState === "some" && (
+                            <Minus className="h-3 w-3" strokeWidth={3} />
+                          )}
+                        </span>
+                        <span className="truncate">{g.name}</span>
+                      </button>
+                      {g.docs.map((d) => {
+                        const checked = selected.has(d.id);
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={checked}
+                            onClick={() => toggle(d.id)}
+                            className="flex w-full items-center gap-2.5 py-1.5 pl-8 pr-3 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:bg-surface-muted"
+                          >
+                            <span
+                              className={cn(
+                                "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
+                                checked
+                                  ? "border-accent bg-accent text-accent-foreground"
+                                  : "border-border bg-background",
+                              )}
+                              aria-hidden
+                            >
+                              {checked && <Check className="h-3 w-3" strokeWidth={3} />}
+                            </span>
+                            <span className="truncate">{d.filename}</span>
+                          </button>
+                        );
+                      })}
+                    </Fragment>
+                  );
+                })
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function Chat({
   messages,
   setMessages,
   onCite,
-  collectionId,
+  documentIds,
+  onChangeDocumentIds,
 }: {
   messages: Message[];
   setMessages: (updater: (messages: Message[]) => Message[]) => void;
   onCite: (c: Citation, answerSentence?: string) => void;
-  collectionId?: string | null;
+  documentIds: string[] | undefined;
+  onChangeDocumentIds: (ids: string[]) => void;
 }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -131,7 +384,7 @@ export function Chat({
           onDone: () => setBusy(false),
         },
         ctrl.signal,
-        collectionId,
+        documentIds,
       );
     } catch {
       setBusy(false);
@@ -145,9 +398,13 @@ export function Chat({
     }
   }
 
+  // A new chat starts with an empty scope (`[]`) and must attach ≥1 document
+  // before it can ask. Legacy chats (`undefined`) query all docs, so they pass.
+  const scopeEmpty = Array.isArray(documentIds) && documentIds.length === 0;
+
   function send() {
     const question = input.trim();
-    if (!question || busy) return;
+    if (!question || busy || scopeEmpty) return;
     setInput("");
     lastQuestionRef.current = question;
     setMessages((m) => [
@@ -160,7 +417,7 @@ export function Chat({
 
   function retry() {
     const question = lastQuestionRef.current;
-    if (!question || busy) return;
+    if (!question || busy || scopeEmpty) return;
     updateLast((msg) => ({ ...msg, content: "", citations: [], error: false }));
     ask(question);
   }
@@ -172,6 +429,10 @@ export function Chat({
 
   return (
     <div className="flex h-full flex-col bg-background">
+      <div className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2">
+        <ScopePicker documentIds={documentIds} onChange={onChangeDocumentIds} />
+      </div>
+
       <div className="flex-1 space-y-4 overflow-auto p-4">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
@@ -261,6 +522,9 @@ export function Chat({
       </div>
 
       <div className="border-t border-border bg-surface p-3">
+        {scopeEmpty && (
+          <p className="mb-2 text-xs text-muted-foreground">{t("scopeHint")}</p>
+        )}
         <div className="flex items-end gap-2">
           <textarea
             ref={taRef}
@@ -273,9 +537,10 @@ export function Chat({
               }
             }}
             rows={1}
+            disabled={scopeEmpty}
             placeholder={t("placeholder")}
             title={t("inputTitle")}
-            className="max-h-32 flex-1 resize-none overflow-y-auto rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40"
+            className="max-h-32 flex-1 resize-none overflow-y-auto rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60"
             aria-label={t("inputAria")}
           />
           {busy ? (
@@ -284,7 +549,11 @@ export function Chat({
               {t("stop")}
             </Button>
           ) : (
-            <Button onClick={send} disabled={!input.trim()} aria-label={t("sendAria")}>
+            <Button
+              onClick={send}
+              disabled={!input.trim() || scopeEmpty}
+              aria-label={t("sendAria")}
+            >
               <Send className="h-4 w-4" aria-hidden />
               {t("send")}
             </Button>

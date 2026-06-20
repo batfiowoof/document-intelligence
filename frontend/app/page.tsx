@@ -39,6 +39,8 @@ export default function Home() {
     activeId,
     active,
     setActiveMessages,
+    setActiveDocumentIds,
+    removeDocumentEverywhere,
     newConversation,
     selectConversation,
     deleteConversation,
@@ -142,8 +144,10 @@ export default function Home() {
     onSelectConversation: selectConversation,
     onDeleteConversation: deleteConversation,
     onOpenDocument: openDocument,
-    onDocumentDeleted: (id: string) =>
-      setSource((s) => (s?.documentId === id ? null : s)),
+    onDocumentDeleted: (id: string) => {
+      setSource((s) => (s?.documentId === id ? null : s));
+      removeDocumentEverywhere(id); // prune from every chat's scope
+    },
     activeDocumentId: source?.documentId,
     activeCollectionId,
     onSelectCollection: setActiveCollectionId,
@@ -188,7 +192,8 @@ export default function Home() {
           messages={active?.messages ?? []}
           setMessages={setActiveMessages}
           onCite={onCite}
-          collectionId={activeCollectionId}
+          documentIds={active?.documentIds}
+          onChangeDocumentIds={setActiveDocumentIds}
         />
       </section>
 
