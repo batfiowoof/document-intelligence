@@ -43,6 +43,7 @@ export default function Home() {
     removeDocumentEverywhere,
     newConversation,
     selectConversation,
+    renameConversation,
     deleteConversation,
   } = useConversations();
 
@@ -142,6 +143,7 @@ export default function Home() {
     activeConversationId: activeId,
     onNewConversation: newConversation,
     onSelectConversation: selectConversation,
+    onRenameConversation: renameConversation,
     onDeleteConversation: deleteConversation,
     onOpenDocument: openDocument,
     onDocumentDeleted: (id: string) => {
@@ -189,6 +191,7 @@ export default function Home() {
       >
         <Chat
           key={activeId}
+          conversationId={activeId}
           messages={active?.messages ?? []}
           setMessages={setActiveMessages}
           onCite={onCite}

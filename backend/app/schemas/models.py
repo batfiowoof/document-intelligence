@@ -9,6 +9,10 @@ class CollectionCreate(BaseModel):
     name: str
 
 
+class ConversationRename(BaseModel):
+    title: str
+
+
 class ChatTurn(BaseModel):
     """One prior turn of the conversation, sent so retrieval + answering can be
     history-aware. The assistant's `[n]` markers (stale numbering) are stripped
@@ -29,6 +33,10 @@ class QueryRequest(BaseModel):
     # Prior conversation turns, oldest→newest. Empty/None = a fresh question
     # (behaviour identical to the original stateless flow).
     history: list[ChatTurn] | None = None
+    # Which saved conversation to persist this turn into. None = stateless (no
+    # server-side persistence — legacy clients / the eval harness). The server
+    # lazily creates the row on the first turn (client-chosen id).
+    conversation_id: str | None = None
 
 
 class RefineHighlightRequest(BaseModel):

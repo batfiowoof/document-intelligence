@@ -9,6 +9,7 @@ Event sequence:
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from sse_starlette.sse import EventSourceResponse
@@ -23,6 +24,17 @@ from app.rag.retrieval import retrieve
 from app.schemas.models import QueryRequest, RefinedHighlight, RefineHighlightRequest
 
 router = APIRouter(prefix="/query", tags=["query"])
+
+logger = logging.getLogger(__name__)
+
+
+def _derive_title(question: str) -> str:
+    """First line of the first question, capped — matches the client's deriveTitle
+    in useConversations.ts so a server- and client-derived title agree."""
+    first_line = question.strip().split("\n")[0].strip()
+    if not first_line:
+        return "New chat"
+    return f"{first_line[:48].rstrip()}…" if len(first_line) > 48 else first_line
 
 
 def _citation(marker: int, c: dict) -> dict:
@@ -60,25 +72,54 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
         document_ids=body.document_ids,
     )
 
+    # Persist into a saved conversation when the client supplies an id. All
+    # persistence is best-effort: a DB write error logs a warning and never breaks
+    # the SSE stream (mirrors the client's best-effort localStorage write it
+    # replaces). The user message is saved up front so the turn survives even if
+    # the stream is aborted mid-answer.
+    convo_id = body.conversation_id
+
+    async def _persist(role: str, content: str, cites: list[dict] | None = None):
+        if not convo_id:
+            return
+        try:
+            await queries.append_message(org_id, convo_id, role, content, cites)
+        except Exception:
+            logger.warning("Failed to persist %s message", role, exc_info=True)
+
+    if convo_id:
+        try:
+            await queries.upsert_conversation(
+                org_id, convo_id, _derive_title(body.question), body.document_ids
+            )
+            # Deduped append: a Retry re-POSTs the same question with this same
+            # conversation_id, so a plain append would duplicate the user turn.
+            await queries.append_user_message(org_id, convo_id, body.question)
+        except Exception:
+            logger.warning("Failed to persist user message", exc_info=True)
+
     async def event_gen():
         citations = [_citation(i + 1, c) for i, c in enumerate(chunks)]
         yield {"event": "citations", "data": json.dumps(citations)}
 
         if not chunks:
-            yield {
-                "event": "token",
-                "data": json.dumps(
-                    "I couldn't find anything in the provided documents relevant "
-                    "to your question."
-                ),
-            }
+            answer = (
+                "I couldn't find anything in the provided documents relevant "
+                "to your question."
+            )
+            yield {"event": "token", "data": json.dumps(answer)}
+            await _persist("assistant", answer)
             yield {"event": "done", "data": "{}"}
             return
 
         messages = build_messages(body.question, chunks, history=history)
+        parts: list[str] = []
         async for delta in ollama.chat_stream(messages):
+            parts.append(delta)
             yield {"event": "token", "data": json.dumps(delta)}
 
+        # Persist the assistant turn with the raw citations the client re-renders.
+        await _persist("assistant", "".join(parts), citations)
         yield {"event": "done", "data": "{}"}
 
     return EventSourceResponse(event_gen())

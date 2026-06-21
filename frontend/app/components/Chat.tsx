@@ -316,12 +316,14 @@ function buildHistory(messages: Message[]): HistoryTurn[] {
 }
 
 export function Chat({
+  conversationId,
   messages,
   setMessages,
   onCite,
   documentIds,
   onChangeDocumentIds,
 }: {
+  conversationId: string;
   messages: Message[];
   setMessages: (updater: (messages: Message[]) => Message[]) => void;
   onCite: (c: Citation, answerSentence?: string) => void;
@@ -386,6 +388,7 @@ export function Chat({
         ctrl.signal,
         documentIds,
         history,
+        conversationId,
       );
     } catch {
       setBusy(false);

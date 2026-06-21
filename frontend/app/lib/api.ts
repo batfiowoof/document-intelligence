@@ -138,6 +138,69 @@ export async function createCollection(name: string): Promise<Collection> {
   return res.json();
 }
 
+// ---------- Conversations ----------
+
+/** One persisted message. `citations` is the raw SSE payload; the client
+ *  re-applies planCitations() at render, so it round-trips to the same chips. */
+export interface ConversationMessage {
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[] | null;
+  ordinal: number;
+}
+
+/** Sidebar summary (no messages). `document_ids` is the tri-state scope:
+ *  null = all docs, [] = must-pick, [ids] = scoped. */
+export interface ConversationSummaryDTO {
+  id: string;
+  title: string;
+  document_ids: string[] | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationDetail extends ConversationSummaryDTO {
+  messages: ConversationMessage[];
+}
+
+export async function listConversations(): Promise<ConversationSummaryDTO[]> {
+  const res = await fetch(`${API_URL}/conversations`, {
+    cache: "no-store",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to list conversations");
+  return res.json();
+}
+
+export async function getConversation(id: string): Promise<ConversationDetail> {
+  const res = await fetch(`${API_URL}/conversations/${id}`, {
+    cache: "no-store",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to load conversation");
+  return res.json();
+}
+
+export async function renameConversation(
+  id: string,
+  title: string,
+): Promise<void> {
+  const res = await fetch(`${API_URL}/conversations/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error("Failed to rename conversation");
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  const res = await fetch(`${API_URL}/conversations/${id}`, {
+    method: "DELETE",
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to delete conversation");
+}
+
 /** Tightened highlight returned by the click-time refine. */
 export interface RefinedHighlight {
   char_start: number;
@@ -190,6 +253,7 @@ export async function streamQuery(
   signal?: AbortSignal,
   documentIds?: string[],
   history?: HistoryTurn[],
+  conversationId?: string,
 ): Promise<void> {
   const res = await fetch(`${API_URL}/query`, {
     method: "POST",
@@ -201,6 +265,8 @@ export async function streamQuery(
       ...(documentIds ? { document_ids: documentIds } : {}),
       // Prior turns so the backend can resolve follow-ups (retrieval + answer).
       ...(history && history.length ? { history } : {}),
+      // The conversation to persist this turn into (server upserts + appends).
+      ...(conversationId ? { conversation_id: conversationId } : {}),
     }),
     signal,
   });

@@ -9,6 +9,7 @@ import {
   Loader2,
   LogOut,
   MessageSquarePlus,
+  Pencil,
   Plus,
   RotateCcw,
   Trash2,
@@ -43,6 +44,7 @@ interface SidebarProps {
   activeConversationId: string;
   onNewConversation: () => void;
   onSelectConversation: (id: string) => void;
+  onRenameConversation: (id: string, title: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenDocument: (id: string) => void;
   onDocumentDeleted?: (id: string) => void;
@@ -107,6 +109,7 @@ export function Sidebar({
   activeConversationId,
   onNewConversation,
   onSelectConversation,
+  onRenameConversation,
   onDeleteConversation,
   onOpenDocument,
   onDocumentDeleted,
@@ -121,6 +124,13 @@ export function Sidebar({
   const [loaded, setLoaded] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // Inline conversation rename: which chat is being edited + its draft title.
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  // Guards the rename input's onBlur: removing the focused input from the DOM
+  // (on Enter/Escape) fires blur, which would otherwise re-run commit/cancel with
+  // the stale closure. Once a session is finished, both handlers no-op.
+  const renameDoneRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const confirm = useConfirm();
@@ -245,6 +255,31 @@ export function Sidebar({
     if (file) upload(file);
   }
 
+  function startRename(id: string, currentTitle: string) {
+    renameDoneRef.current = false;
+    setRenamingId(id);
+    setRenameValue(currentTitle);
+  }
+
+  function commitRename() {
+    if (renameDoneRef.current) return; // already finished (blur after Enter)
+    renameDoneRef.current = true;
+    if (renamingId) {
+      const next = renameValue.trim();
+      // Empty input is treated as cancel — the hook ignores blank titles anyway.
+      if (next) onRenameConversation(renamingId, next);
+    }
+    setRenamingId(null);
+    setRenameValue("");
+  }
+
+  function cancelRename() {
+    if (renameDoneRef.current) return; // suppress the imminent unmount blur
+    renameDoneRef.current = true;
+    setRenamingId(null);
+    setRenameValue("");
+  }
+
   async function confirmDelete(id: string) {
     const ok = await confirm({
       title: t("confirmDeleteConversationTitle"),
@@ -286,14 +321,33 @@ export function Sidebar({
         <ul className="flex-1 space-y-0.5 overflow-auto p-2 pt-1">
           {conversations.map((c) => {
             const isActive = c.id === activeConversationId;
+            if (renamingId === c.id) {
+              return (
+                <li key={c.id}>
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRename();
+                      if (e.key === "Escape") cancelRename();
+                    }}
+                    aria-label={t("conversationTitleLabel")}
+                    className="w-full rounded-lg border border-accent bg-background px-2 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                </li>
+              );
+            }
             return (
               <li key={c.id} className="group relative">
                 <button
                   type="button"
                   onClick={() => onSelectConversation(c.id)}
+                  onDoubleClick={() => startRename(c.id, c.title)}
                   aria-current={isActive ? "true" : undefined}
                   className={cn(
-                    "flex w-full items-center rounded-lg py-2 pl-2 pr-8 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                    "flex w-full items-center rounded-lg py-2 pl-2 pr-14 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                     isActive
                       ? "bg-surface-muted text-foreground"
                       : "text-muted-foreground hover:bg-surface-muted hover:text-foreground",
@@ -301,15 +355,26 @@ export function Sidebar({
                 >
                   <span className="truncate">{c.title}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => confirmDelete(c.id)}
-                  aria-label={t("deleteConversationAria", { title: c.title })}
-                  title={t("deleteConversation")}
-                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                </button>
+                <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => startRename(c.id, c.title)}
+                    aria-label={t("renameConversationAria", { title: c.title })}
+                    title={t("renameConversation")}
+                    className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => confirmDelete(c.id)}
+                    aria-label={t("deleteConversationAria", { title: c.title })}
+                    title={t("deleteConversation")}
+                    className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
               </li>
             );
           })}

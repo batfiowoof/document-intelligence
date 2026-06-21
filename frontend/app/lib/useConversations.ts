@@ -1,7 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { Citation } from "@/app/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  deleteConversation as deleteConversationApi,
+  getConversation,
+  listConversations,
+  renameConversation as renameConversationApi,
+  type Citation,
+  type ConversationSummaryDTO,
+} from "@/app/lib/api";
 
 /** A single chat turn. Citations are immutable doc-id + char-offset references
  *  that stay resolvable as long as the document exists. JSON-serializable. */
@@ -17,14 +24,12 @@ export interface StoredConversation {
   title: string;
   messages: Message[];
   /** Documents this chat is scoped to. New chats start `[]` (must pick before
-   *  sending). Legacy chats persisted before this field exists load as
-   *  `undefined`, which means "query all documents" (backward compatible). */
+   *  sending). Legacy/all-docs chats are `undefined` ("query all documents"). */
   documentIds?: string[];
   createdAt: number;
   updatedAt: number;
 }
 
-const STORAGE_KEY = "conversations";
 const NEW_CHAT_TITLE = "New chat";
 
 function emptyConversation(): StoredConversation {
@@ -39,77 +44,120 @@ function emptyConversation(): StoredConversation {
   };
 }
 
-/** First line of the first question, trimmed to a tab-friendly length. */
+/** First line of the first question, trimmed to a tab-friendly length. Mirrors
+ *  the server's `_derive_title` so the two agree on a freshly-titled chat. */
 function deriveTitle(content: string): string {
   const firstLine = content.trim().split("\n")[0].trim();
   if (!firstLine) return NEW_CHAT_TITLE;
   return firstLine.length > 48 ? `${firstLine.slice(0, 48).trimEnd()}…` : firstLine;
 }
 
-interface Persisted {
-  conversations: StoredConversation[];
-  activeId: string;
-}
-
-function readStorage(): Persisted | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Persisted;
-    if (!parsed || !Array.isArray(parsed.conversations)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(data: Persisted) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    /* quota or private mode — persistence is best-effort */
-  }
+/** Server summary → in-memory conversation (messages lazy-loaded on select).
+ *  `document_ids: null` is the all-docs scope, which the client models as
+ *  `undefined`. */
+function fromSummary(dto: ConversationSummaryDTO): StoredConversation {
+  return {
+    id: dto.id,
+    title: dto.title,
+    messages: [],
+    documentIds: dto.document_ids ?? undefined,
+    createdAt: Date.parse(dto.created_at),
+    updatedAt: Date.parse(dto.updated_at),
+  };
 }
 
 /**
- * Client-side conversation store backed by localStorage.
+ * Server-backed conversation store (replaces the old localStorage one). The hook
+ * interface is unchanged so page.tsx/Chat/Sidebar barely changed; what moved is
+ * the persistence:
+ *  - Reads: GET /conversations on mount (summaries), GET /conversations/{id} the
+ *    first time a thread becomes active (messages, lazily).
+ *  - Message writes: NOT here — the query endpoint persists both turns while it
+ *    streams (it already has the answer text + raw citations).
+ *  - Structural writes (rename/delete) hit the API best-effort; creation is lazy
+ *    (the first query upserts the row), so a never-sent "New chat" stays local.
  *
- * SSR-safe: state starts empty (identical on server + first client render to
- * avoid a hydration mismatch); persisted conversations load in a post-mount
- * effect, mirroring the pre-paint theme script in layout.tsx.
+ * SSR-safe: state starts empty (identical on server + first client render) and
+ * fills in from the API in a post-mount effect.
  */
 export function useConversations() {
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [hydrated, setHydrated] = useState(false);
+  // Ids whose messages have been fetched (or that are local-only, nothing to
+  // fetch). Guards the lazy-load effect against refetching on every keystroke.
+  const loadedRef = useRef<Set<string>>(new Set());
 
-  // Load (or seed) after mount — never during render, to keep SSR + first
-  // client render identical (empty) and avoid a hydration mismatch.
+  // Load summaries after mount; seed a local empty chat when there are none (or
+  // the backend is unreachable — persistence is best-effort, the UI still works).
   useEffect(() => {
-    const loaded = readStorage();
-    /* eslint-disable react-hooks/set-state-in-effect -- one-time hydration from localStorage */
-    if (loaded && loaded.conversations.length) {
-      setConversations(loaded.conversations);
-      const valid = loaded.conversations.some((c) => c.id === loaded.activeId);
-      setActiveId(valid ? loaded.activeId : loaded.conversations[0].id);
-    } else {
+    let cancelled = false;
+    function seedEmpty() {
       const c = emptyConversation();
+      loadedRef.current.add(c.id);
       setConversations([c]);
       setActiveId(c.id);
     }
-    setHydrated(true);
-    /* eslint-enable react-hooks/set-state-in-effect */
+    listConversations()
+      .then((rows) => {
+        if (cancelled) return;
+        if (rows.length) {
+          const convos = rows.map(fromSummary);
+          setConversations(convos);
+          setActiveId(convos[0].id);
+        } else {
+          seedEmpty();
+        }
+        setHydrated(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        seedEmpty();
+        setHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Persist (debounced) so per-token streaming writes don't thrash storage.
+  // Lazy-load the active thread's messages the first time it's opened.
   useEffect(() => {
-    if (!hydrated) return;
-    const t = setTimeout(() => writeStorage({ conversations, activeId }), 300);
-    return () => clearTimeout(t);
-  }, [conversations, activeId, hydrated]);
+    const id = activeId;
+    if (!id || loadedRef.current.has(id)) return;
+    loadedRef.current.add(id); // mark up front so a slow fetch isn't re-issued
+    let cancelled = false;
+    getConversation(id)
+      .then((full) => {
+        if (cancelled) return;
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  title: full.title,
+                  documentIds: full.document_ids ?? undefined,
+                  messages: full.messages.map((m) => ({
+                    role: m.role,
+                    content: m.content,
+                    citations: m.citations ?? undefined,
+                  })),
+                }
+              : c,
+          ),
+        );
+      })
+      .catch(() => {
+        /* 404 (never-sent local chat) or backend down — keep local state */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
 
+  // Local mutation of the active thread's messages (per-token streaming). The
+  // server persists turns itself (query endpoint); this is the live UI copy.
   const setActiveMessages = useCallback(
     (updater: (messages: Message[]) => Message[]) => {
       setConversations((prev) =>
@@ -128,6 +176,8 @@ export function useConversations() {
     [activeId],
   );
 
+  // Scope is persisted server-side by the query endpoint on the next turn (the
+  // upsert syncs document_ids), so this is a local update only.
   const setActiveDocumentIds = useCallback(
     (ids: string[]) => {
       setConversations((prev) =>
@@ -142,7 +192,8 @@ export function useConversations() {
   );
 
   // Prune a deleted document's id from every chat's scope so a query can't
-  // silently target a doc that no longer exists.
+  // silently target a doc that no longer exists. Local-only; each chat's server
+  // scope re-syncs on its next query.
   const removeDocumentEverywhere = useCallback((docId: string) => {
     setConversations((prev) =>
       prev.map((c) =>
@@ -164,6 +215,7 @@ export function useConversations() {
         return prev;
       }
       const c = emptyConversation();
+      loadedRef.current.add(c.id); // local-only until the first query persists it
       setActiveId(c.id);
       return [c, ...prev];
     });
@@ -171,12 +223,27 @@ export function useConversations() {
 
   const selectConversation = useCallback((id: string) => setActiveId(id), []);
 
+  const renameConversation = useCallback((id: string, title: string) => {
+    const next = title.trim();
+    if (!next) return;
+    renameConversationApi(id, next).catch(() => {
+      /* best-effort — local rename still applies */
+    });
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, title: next } : c)),
+    );
+  }, []);
+
   const deleteConversation = useCallback(
     (id: string) => {
+      deleteConversationApi(id).catch(() => {
+        /* best-effort — a never-persisted local chat 204s as a no-op anyway */
+      });
       setConversations((prev) => {
         const next = prev.filter((c) => c.id !== id);
         if (next.length === 0) {
           const c = emptyConversation();
+          loadedRef.current.add(c.id);
           setActiveId(c.id);
           return [c];
         }
@@ -197,6 +264,7 @@ export function useConversations() {
     removeDocumentEverywhere,
     newConversation,
     selectConversation,
+    renameConversation,
     deleteConversation,
   };
 }

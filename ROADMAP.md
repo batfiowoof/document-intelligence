@@ -201,3 +201,84 @@ invariants), the frontend test stack (vitest, node env — `npm run test`) with
 duplicate-collapse, relevance gate, null-`content`), and the citation-accuracy eval
 above. `narrow_to_sentence` was already covered by `backend/tests/test_highlight.py`.
 Still uncovered: retrieval fusion/rerank and PDF bbox mapping.
+
+## Next wave — feature roadmap
+
+A second round of features, sequenced low-risk-first. Two hard constraints recur,
+so they're stated once here:
+- **8 GB dev GPU cycles models sequentially.** `retrieval.py` already unloads the
+  embedder (`keep_alive=0`) so the LLM fits. Anything adding a *third* model (a
+  local reranker) inherits load/unload latency or a "bigger hardware" caveat.
+- **Some items pull system/ops dependencies** (Tesseract for OCR; deploy spans
+  four hosted services) — sequenced last.
+
+### 0. Server-side saved conversations — ✅ done (local)
+Chat threads were client-only (`useConversations.ts` localStorage); a refresh on
+another device lost them. Now persisted per org, mirroring the RLS pattern:
+- `supabase/migrations/0007_conversations.sql`: `conversations` (with a tri-state
+  `document_ids uuid[]` scope: NULL = all docs, `{}` = must-pick, `{ids}` = scoped)
+  + `conversation_messages` (raw `citations jsonb`), both org-isolated.
+- `app/db/queries.py` (list/get/upsert/append/rename/delete) + `app/api/conversations.py`
+  (GET list/one, PATCH rename, DELETE). Creation + message persistence happen in
+  `app/api/query.py` **during the stream**: it lazily upserts the conversation
+  (client-chosen id) and appends both turns, persisting the **raw** SSE citations so
+  the client re-renders identically on reload (`planCitations` at render time — the
+  `[n]` protocol is untouched). All persistence is best-effort (a DB error never
+  breaks SSE). `append_user_message` dedupes the Retry re-POST (else N retries →
+  N+1 question copies).
+- Frontend: `useConversations.ts` re-pointed at the API (summaries on mount,
+  messages lazy-loaded on select) behind its existing interface, so
+  `page.tsx`/`Chat`/`Sidebar` barely changed; Sidebar gained inline **rename**.
+- Tests: `backend/tests/test_conversations_rls.py` (org isolation, incl. messages).
+- Org-scoped (not user-scoped) is deliberate: the signup trigger makes a personal
+  org per user, so today org-scoped == user-private. Multi-member shared workspaces
+  would need a `user_id` column + policy refinement.
+
+### A. Retrieval & answer quality
+- **Local cross-encoder reranker** *(⚠ VRAM)*. Add a `local` backend to
+  `app/rag/rerank.py` (e.g. `bge-reranker-v2-m3`) selected by
+  `RERANK_BACKEND=cohere|local`, keeping the graceful-fallback contract, so
+  reranking can be on by default without breaking the fully-local promise. Decide
+  the VRAM strategy up front: (a) load/unload per query (simplest, adds latency),
+  or (b) on-by-default only on ≥12 GB hardware via an env knob (mirrors `LLM_MODEL`).
+  Would have surfaced the full-bullet chunk over the orphan tail in the citation-bug
+  session (supersedes "Enable reranking by default / go local" above).
+- **Multi-line highlight merge** *(also tracked under "Smaller follow-ups")*. Merge
+  consecutive same-bullet/sentence line rects in the `chunker.py` bbox mapping / the
+  PDF overlay so a wrapped bullet highlights fully, not just its first visual line.
+- **Table-aware chunking.** Detect tables in `app/ingestion/parser.py` (PyMuPDF
+  `page.find_tables()`), serialize to markdown, and keep a table as one chunk so it
+  isn't split mid-row.
+
+### B. Knowledge sources
+- **More file types.** `parser.py:parse_document` already dispatches by
+  mime/extension — add `_parse_pptx` (python-pptx), `_parse_html` (BeautifulSoup),
+  `_parse_md`, `_parse_csv/xlsx` (openpyxl → markdown table). Each returns a
+  `ParsedDocument` with `page_spans`; bbox stays PDF-only (text highlight path), so
+  no schema change. Update the Sidebar `ACCEPT`/`ALLOWED_EXT` allow-list.
+- **OCR for scanned PDFs** *(⚠ system dep: Tesseract)*. When a PDF page yields
+  near-empty text, fall back to `page.get_textpage_ocr()`. Gate behind `OCR_ENABLED`;
+  add Tesseract to the worker Dockerfile.
+
+### C. Collaboration & product *(builds on saved conversations)*
+- **Answer feedback (👍/👎).** A `feedback(message_id, rating, org_id)` table +
+  endpoint; thumb buttons in `Chat.tsx`. Feeds the citation-accuracy eval (`backend/eval/`).
+- **Doc summaries + suggested questions.** A worker post-ingest step that asks the
+  LLM for a 2–3 sentence summary + 3 starter questions, stored on `documents`; shown
+  in the viewer / as chat chips.
+- **Export / share an answer** to markdown/PDF with its citations.
+- **Team management.** `org_members.role` already exists — add an invite flow, shared
+  collections, and roles (pairs with the user-scoped-vs-org-scoped note above).
+
+### D. Production & ops *(track, not a feature — do last)*
+- **Deploy** (see step 6): Vercel (frontend) · Railway/Fly (FastAPI + ARQ worker) ·
+  Supabase (DB/Storage/Auth) · Upstash (Redis). Spans four services — its own milestone.
+- **Quotas / rate limiting**, **usage analytics** (queries/docs/tokens per org), and
+  **programmatic API keys** for headless access.
+
+### Recommended order
+1. ✅ Saved conversations — unblocks feedback + export.
+2. Answer feedback + doc summaries (Area C, ride on #1).
+3. Multi-line highlight merge + more file types (low-risk quality/coverage wins).
+4. Local reranker (after the VRAM decision) + OCR (after Tesseract is wired).
+5. Deploy + ops track.

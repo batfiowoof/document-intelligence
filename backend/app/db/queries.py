@@ -39,6 +39,180 @@ async def list_collections(org_id: str) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+# ---------- Conversations ----------
+async def list_conversations(org_id: str) -> list[dict[str, Any]]:
+    """Conversation summaries (no messages) for the sidebar, newest activity first."""
+    async with org_connection(org_id) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, title, document_ids, created_at, updated_at
+            FROM conversations WHERE org_id = $1 ORDER BY updated_at DESC
+            """,
+            org_id,
+        )
+    return [dict(r) for r in rows]
+
+
+async def get_conversation(
+    org_id: str, conversation_id: str
+) -> dict[str, Any] | None:
+    """A conversation plus its messages (oldest→newest). None when not found / RLS-hidden.
+
+    `citations` is stored as jsonb; asyncpg returns it as a JSON string, so each
+    message's citations is parsed back into the raw array the client re-renders."""
+    async with org_connection(org_id) as conn:
+        convo = await conn.fetchrow(
+            """
+            SELECT id, title, document_ids, created_at, updated_at
+            FROM conversations WHERE org_id = $1 AND id = $2
+            """,
+            org_id,
+            conversation_id,
+        )
+        if not convo:
+            return None
+        msg_rows = await conn.fetch(
+            """
+            SELECT role, content, citations, ordinal
+            FROM conversation_messages
+            WHERE conversation_id = $1
+            ORDER BY ordinal
+            """,
+            conversation_id,
+        )
+    out = dict(convo)
+    messages = []
+    for r in msg_rows:
+        m = dict(r)
+        if isinstance(m.get("citations"), str):
+            m["citations"] = json.loads(m["citations"])
+        messages.append(m)
+    out["messages"] = messages
+    return out
+
+
+async def upsert_conversation(
+    org_id: str,
+    conversation_id: str,
+    title: str,
+    document_ids: list[str] | None,
+) -> None:
+    """Ensure a conversation row exists for a client-chosen id, then keep its scope
+    fresh. Called by the query endpoint on every turn: the first turn inserts (with
+    the derived title); later turns leave the title alone but re-sync `document_ids`
+    and bump `updated_at` so the sidebar's recency sort tracks real activity.
+
+    Client-chosen ids are safe under RLS — the PK guarantees uniqueness and WITH
+    CHECK ties the row to this org, so one tenant can't collide with another's."""
+    async with org_connection(org_id) as conn:
+        await conn.execute(
+            """
+            INSERT INTO conversations (id, org_id, title, document_ids)
+            VALUES ($1, $2, $3, $4::uuid[])
+            ON CONFLICT (id) DO UPDATE
+               SET document_ids = EXCLUDED.document_ids,
+                   updated_at = now()
+            """,
+            conversation_id,
+            org_id,
+            title,
+            document_ids,
+        )
+
+
+_NEXT_ORDINAL = (
+    "(SELECT COALESCE(MAX(ordinal) + 1, 0) "
+    "FROM conversation_messages WHERE conversation_id = $1)"
+)
+
+
+async def append_message(
+    org_id: str,
+    conversation_id: str,
+    role: str,
+    content: str,
+    citations: list[dict[str, Any]] | None = None,
+) -> None:
+    """Append one message, assigning the next per-conversation ordinal in the same
+    statement so concurrent same-request user→assistant inserts stay ordered."""
+    async with org_connection(org_id) as conn:
+        await conn.execute(
+            f"""
+            INSERT INTO conversation_messages
+                (conversation_id, org_id, role, content, citations, ordinal)
+            VALUES ($1, $2, $3, $4, $5::jsonb, {_NEXT_ORDINAL})
+            """,
+            conversation_id,
+            org_id,
+            role,
+            content,
+            json.dumps(citations) if citations else None,
+        )
+
+
+async def append_user_message(
+    org_id: str, conversation_id: str, content: str
+) -> None:
+    """Append a user turn, skipping it if it exactly repeats the last message.
+
+    The retry path re-POSTs the same question with the same conversation_id, so a
+    plain append would duplicate the question (N retries → N+1 copies on reload).
+    Retry uniquely creates user→user adjacency — normal flow always separates user
+    turns with an assistant — so deduping on "last message is an identical user
+    turn" catches retry without affecting the happy path. The read + insert share
+    one transaction (via org_connection); the client's `busy` gate serializes
+    sends, so this isn't racy."""
+    async with org_connection(org_id) as conn:
+        last = await conn.fetchrow(
+            """
+            SELECT role, content FROM conversation_messages
+            WHERE conversation_id = $1 ORDER BY ordinal DESC LIMIT 1
+            """,
+            conversation_id,
+        )
+        if last and last["role"] == "user" and last["content"] == content:
+            return
+        await conn.execute(
+            f"""
+            INSERT INTO conversation_messages
+                (conversation_id, org_id, role, content, citations, ordinal)
+            VALUES ($1, $2, 'user', $3, NULL, {_NEXT_ORDINAL})
+            """,
+            conversation_id,
+            org_id,
+            content,
+        )
+
+
+async def rename_conversation(
+    org_id: str, conversation_id: str, title: str
+) -> bool:
+    """Rename a conversation. Returns False when no row matched (not found / hidden)."""
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE conversations SET title = $3, updated_at = now()
+            WHERE org_id = $1 AND id = $2
+            RETURNING id
+            """,
+            org_id,
+            conversation_id,
+            title,
+        )
+    return row is not None
+
+
+async def delete_conversation(org_id: str, conversation_id: str) -> bool:
+    """Delete a conversation (its messages cascade). Returns False when nothing matched."""
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            "DELETE FROM conversations WHERE org_id = $1 AND id = $2 RETURNING id",
+            org_id,
+            conversation_id,
+        )
+    return row is not None
+
+
 # ---------- Documents ----------
 async def create_document(
     org_id: str,
