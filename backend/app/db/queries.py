@@ -211,6 +211,17 @@ async def insert_chunks(
         )
 
 
+async def delete_chunks(org_id: str, document_id: str) -> None:
+    """Remove a document's existing chunks so a re-ingest replaces rather than
+    appends. There is no unique constraint on (document_id, ordinal), so without
+    this a re-run would silently duplicate every chunk."""
+    async with org_connection(org_id) as conn:
+        await conn.execute(
+            "DELETE FROM chunks WHERE document_id = $1",
+            document_id,
+        )
+
+
 async def search_chunks(
     org_id: str,
     query_embedding: list[float],

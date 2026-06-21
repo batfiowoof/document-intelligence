@@ -50,6 +50,9 @@ async def ingest_document(
             )
 
         await queries.update_progress(org_id, document_id, 95)
+        # Clear any prior chunks first so a re-ingest (chunker change / retry)
+        # replaces them instead of appending duplicates.
+        await queries.delete_chunks(org_id, document_id)
         await queries.insert_chunks(org_id, document_id, chunks, embeddings)
         await queries.set_document_status(
             org_id,

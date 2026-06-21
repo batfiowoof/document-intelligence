@@ -23,6 +23,67 @@ CHUNK_OVERLAP = 150       # characters
 _LINE_GAP = 8  # chars of slack to absorb the inter-line "\n" between same-line spans
 
 
+def _best_break(text: str, lo: int, hi: int) -> int | None:
+    """Latest "natural" break offset within [lo, hi), or None if none exists.
+
+    Tries strongest-first so a chunk ends on the cleanest boundary available in
+    its window: paragraph (blank line) > line (also captures bullets/headings,
+    each its own line) > sentence end > any whitespace. Returns the index *after*
+    the boundary char (so `text[start:end]` ends cleanly and the next chunk can
+    begin at a fresh unit). None means "no boundary here" — caller keeps the
+    hard window end.
+    """
+    if hi <= lo:
+        return None
+    window = text[lo:hi]
+    # Paragraph break: end right after the blank line.
+    p = window.rfind("\n\n")
+    if p != -1:
+        return lo + p + 2
+    # Line break (bullets/headings are their own lines): end right after it.
+    nl = window.rfind("\n")
+    if nl != -1:
+        return lo + nl + 1
+    # Sentence end: latest ".!?" followed by a space, end right after the punct.
+    for i in range(len(window) - 1, -1, -1):
+        if window[i] in ".!?" and i + 1 < len(window) and window[i + 1] == " ":
+            return lo + i + 1
+    # Fall back to the latest single space.
+    ws = window.rfind(" ")
+    if ws != -1:
+        return lo + ws
+    return None
+
+
+def _next_start(text: str, raw_start: int, floor: int, limit: int) -> int:
+    """Snap an overlap start to a clean word/line boundary in [floor, limit).
+
+    `raw_start` (= end - CHUNK_OVERLAP) usually lands mid-word; snapping it to a
+    boundary is what keeps a chunk from beginning "ucation…". The result always
+    satisfies the load-bearing invariant `start == 0 or text[start-1].isspace()`
+    for any text whose tokens are shorter than the overlap window (i.e. all real
+    documents):
+      1. forward to the next line break (start of the next bullet/paragraph), else
+      2. forward to the next space, else
+      3. backward to the previous whitespace (more overlap, still clean), else
+      4. give up and return `raw_start` (only for a >overlap-long unbreakable run).
+    `floor` (= prev chunk start + 1) guarantees forward progress; `limit` (= chunk
+    end) keeps the overlap non-empty.
+    """
+    raw_start = max(raw_start, floor)
+    nl = text.find("\n", raw_start, limit)
+    if nl != -1 and nl + 1 < limit:
+        return nl + 1
+    ws = text.find(" ", raw_start, limit)
+    if ws != -1 and ws + 1 < limit:
+        return ws + 1
+    # Forward window is whitespace-free; back up to the previous boundary instead.
+    back = max(text.rfind("\n", floor, raw_start), text.rfind(" ", floor, raw_start))
+    if back != -1 and back + 1 < limit:
+        return back + 1
+    return raw_start
+
+
 def _merge_spans_to_rects(spans: list[SpanBox]) -> list[dict[str, Any]]:
     """Group spans into per-line rectangles (union of boxes sharing a line).
 
@@ -83,11 +144,13 @@ def chunk_document(parsed: ParsedDocument) -> list[dict[str, Any]]:
 
     while start < n:
         end = min(start + CHUNK_SIZE, n)
-        # Prefer to end on a whitespace boundary for cleaner chunks.
+        # Prefer to end on a natural boundary (paragraph > line/bullet > sentence >
+        # whitespace) within the window so a bullet/paragraph isn't cut across two
+        # chunks. Falls back to the hard window end when the window has no boundary.
         if end < n:
-            ws = text.rfind(" ", start + step, end)
-            if ws != -1:
-                end = ws
+            brk = _best_break(text, start + step, end)
+            if brk is not None:
+                end = brk
 
         # Store the *stripped* char range so content == text[char_start:char_end]
         # exactly. That 1:1 mapping lets a query-time citation be narrowed to a
@@ -112,7 +175,9 @@ def chunk_document(parsed: ParsedDocument) -> list[dict[str, Any]]:
 
         if end >= n:
             break
-        start = max(end - CHUNK_OVERLAP, start + 1)
+        # Advance to the overlap point, snapped to a word/line boundary so the next
+        # chunk never begins mid-word. `start + 1` floor guarantees forward progress.
+        start = _next_start(text, end - CHUNK_OVERLAP, start + 1, end)
 
     return chunks
 

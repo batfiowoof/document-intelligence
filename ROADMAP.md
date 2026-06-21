@@ -140,40 +140,64 @@ pointing at the overlap-tail copy.
 - Render-time only; the inline-`[n]` marker protocol is unchanged.
 
 ### Open correctness bugs
-- **Chunker starts chunks mid-word** (`backend/app/ingestion/chunker.py:115`).
-  The chunk *end* snaps to whitespace (`rfind(" ")`, line 88) but the next
-  *start* (`end - CHUNK_OVERLAP`) does not — chunks begin `"ucation…"`,
-  `"buted…"`. Hurts embeddings and creates the orphan-fragment overlap tail.
-  Fix: advance `start` to the next whitespace boundary, clamped under `end`, and
-  keep `content == text[char_start:char_end]` exact. **Requires a re-ingest /
-  re-embed of every document** — not a silent migration.
-- **Relevance gate crashes on legacy citations without `content`.** The
-  `toLowerCase` console error on load is `keywords(citation.content)` hitting
-  `undefined` for conversations persisted before the `content` field existed.
-  Fix: null-safe `keywords()` + treat missing `content` as zero-overlap (fall
-  back to the labeled chunk). Cheap, no re-ingest.
+- **Chunker started chunks mid-word — ✅ fixed** (`backend/app/ingestion/chunker.py`).
+  The chunk *end* snapped to whitespace but the next *start* (`end - CHUNK_OVERLAP`)
+  did not — chunks began `"ucation…"`. `_next_start` now snaps the overlap start
+  *forward* to the next line/word boundary (backward fallback for long unbroken
+  runs), clamped for forward progress, keeping `content == text[char_start:char_end]`
+  exact. Re-embed mechanism (below) ships with it. See "Boundary-aware chunking".
+- **Relevance gate crashed on legacy citations without `content` — ✅ fixed.** The
+  `toLowerCase` console error was `keywords(citation.content)` hitting `undefined`
+  for conversations persisted before the `content` field existed. `keywords()` is
+  now null-safe (extracted to `frontend/app/lib/citations.ts`); a content-less
+  citation scores zero overlap (so `resolveCitation` keeps the labeled chunk) and
+  the relevance gate is **bypassed** when `content` is missing, so legacy chips
+  still render and highlight. `Citation.content` is now optional in `api.ts`.
 
 ### Quality follow-ups (build on already-done work)
-- **Citation-accuracy eval harness.** No harness exists. Fix a set of
-  (question → expected source line) pairs and assert the resolved citation's
-  char range intersects the expected line, so retrieval/prompt/model changes are
-  measured, not guessed.
-- **Enable reranking by default / go local.** The Cohere reranker (step 4) is
-  done but opt-in and cloud. Reranking would have surfaced the full-bullet chunk
-  above the orphan tail here — consider a local cross-encoder to keep the fully
-  local promise while improving ordering.
-- **Boundary-aware chunking.** Beyond the mid-word fix, prefer splitting on
-  blank-line / bullet (`•`) / heading boundaries so a bullet or paragraph is
-  never cut across two chunks — removes most of the duplicate-passage problem
-  that forces re-routing.
-- **Multi-line highlight merge.** The query-time narrowing (done) picks one
-  newline-delimited line; PDF line-wrapping means a bullet highlights only its
-  first visual line. Merge consecutive lines of the same bullet/sentence so the
+- **Citation-accuracy eval harness — ✅ done** (`backend/eval/test_citation_eval.py`,
+  opt-in/stack-gated). Fixed (question → expected source line) pairs ingest a small
+  fixture doc, run the real `retrieve()` path, and assert the narrowed citation's
+  char range intersects the expected line; prints a pass-rate. Kept out of the unit
+  suite (`pytest.ini testpaths = tests`); run with `pytest eval` (DB + Ollama up),
+  skips when the stack is down.
+- **Boundary-aware chunking — ✅ done.** `_best_break` now ends a chunk on the
+  latest natural boundary in its window — paragraph (blank line) > line / bullet /
+  heading > sentence end > whitespace — so a bullet or paragraph is no longer cut
+  across two chunks, removing most of the duplicate-passage problem that forced
+  re-routing. Subsumes the mid-word fix above.
+- **Enable reranking by default / go local.** *(still open)* The Cohere reranker
+  (step 4) is done but opt-in and cloud. Reranking would have surfaced the
+  full-bullet chunk above the orphan tail here — consider a local cross-encoder to
+  keep the fully local promise while improving ordering.
+- **Multi-line highlight merge.** *(still open)* The query-time narrowing (done)
+  picks one newline-delimited line; PDF line-wrapping means a bullet highlights only
+  its first visual line. Merge consecutive lines of the same bullet/sentence so the
   highlight covers the whole claim.
 
-### Testing gap
-Coverage today is **only** `backend/tests/test_rls_isolation.py`; **no frontend
-tests at all** and nothing for ingestion/chunking/retrieval/highlighting.
-Highest-value additions: chunker offset/word-boundary invariants,
-`narrow_to_sentence` (orphan-fragment case), and `AnswerText` resolution
-(re-routing margin, display numbering, duplicate-collapse, null-`content`).
+### Re-embedding after a chunker/parser change
+The chunker fix changes chunk boundaries, so existing documents must be re-ingested.
+`backend/app/ingestion/pipeline.py` now calls `queries.delete_chunks` before
+`insert_chunks`, so a re-ingest *replaces* a document's chunks instead of appending
+duplicates (there is no unique constraint on `chunks(document_id, ordinal)`). To
+re-embed everything, with the stack up (DB + Redis + worker + Ollama) run from
+`backend/`:
+
+```powershell
+.venv\Scripts\python.exe -m scripts.reingest_all          # all 'ready' docs
+.venv\Scripts\python.exe -m scripts.reingest_all --all     # every doc, any status
+```
+
+The script lists documents via the admin DSN and enqueues one `ingest` job per doc
+(same args as the retry path). The parser is unchanged, so `extracted_text` and its
+char offsets are stable — previously-persisted citations and open conversations keep
+working; only new queries get the new chunk boundaries.
+
+### Testing gap — ✅ largely closed
+Was **only** `backend/tests/test_rls_isolation.py`. Added: `backend/tests/test_chunker.py`
+(offset + word-boundary + boundary-preference + coverage/overlap/termination
+invariants), the frontend test stack (vitest, node env — `npm run test`) with
+`frontend/app/lib/citations.test.ts` (re-routing margin, display numbering,
+duplicate-collapse, relevance gate, null-`content`), and the citation-accuracy eval
+above. `narrow_to_sentence` was already covered by `backend/tests/test_highlight.py`.
+Still uncovered: retrieval fusion/rerank and PDF bbox mapping.

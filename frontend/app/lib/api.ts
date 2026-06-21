@@ -38,8 +38,9 @@ export interface Citation {
   score: number;
   snippet: string;
   /** Full chunk text — used client-side to suppress citation chips whose passage
-   * doesn't lexically overlap the claim sentence. */
-  content: string;
+   * doesn't lexically overlap the claim sentence. Optional: citations persisted
+   * before this field existed lack it (handled as zero-overlap in citations.ts). */
+  content?: string;
   /** Highlight rects over the rendered PDF; null for docx/txt / legacy chunks. */
   bbox: BBoxRect[] | null;
 }
