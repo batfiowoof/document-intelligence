@@ -5,10 +5,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase";
+import { resetConversationStore } from "@/app/lib/stores/conversationStore";
+import { resetUIStore } from "@/app/lib/stores/uiStore";
 
 interface AuthValue {
   session: Session | null;
@@ -32,21 +35,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // never loading — the app renders straight through (see AuthGate).
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(Boolean(supabase));
+  // The stores are module singletons that outlive the page; wipe them when the
+  // signed-in user changes (sign in/out/switch) so one tenant's conversations
+  // never leak into another's. `undefined` = not yet resolved (skip the first
+  // pass); a plain token refresh keeps the same id and is left alone.
+  const prevUserId = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     if (!supabase) return;
     let active = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session);
-      setLoading(false);
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+    const apply = (next: Session | null) => {
+      const uid = next?.user?.id ?? null;
+      if (prevUserId.current !== undefined && prevUserId.current !== uid) {
+        resetConversationStore();
+        resetUIStore();
+      }
+      prevUserId.current = uid;
       setSession(next);
       setLoading(false);
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      apply(data.session);
     });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) =>
+      apply(next),
+    );
 
     return () => {
       active = false;

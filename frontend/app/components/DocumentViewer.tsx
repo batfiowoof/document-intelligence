@@ -4,12 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { AlertTriangle, ChevronDown, FileText, Sparkles, X } from "lucide-react";
-import {
-  getDocument,
-  getDocumentFileUrl,
-  type BBoxRect,
-  type DocumentDetail,
-} from "@/app/lib/api";
+import { getDocument, getDocumentFileUrl, type DocumentDetail } from "@/app/lib/api";
+import { useUIStore } from "@/app/lib/stores/uiStore";
 import { Button } from "@/app/components/ui/Button";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { Skeleton } from "@/app/components/ui/Skeleton";
@@ -21,26 +17,10 @@ const PdfView = dynamic(
   { ssr: false },
 );
 
-export interface Highlight {
-  charStart: number;
-  charEnd: number;
-  page: number;
-  // Highlight rects over the rendered PDF (PDFs only); null falls back to text.
-  bbox: BBoxRect[] | null;
-  // bumped each click so repeated clicks on the same citation re-scroll + re-pulse
-  nonce: number;
-}
-
 function isPdfDoc(doc: DocumentDetail): boolean {
   return (
     doc.mime === "application/pdf" || doc.filename.toLowerCase().endsWith(".pdf")
   );
-}
-
-export interface SourceView {
-  documentId: string;
-  /** Present when opened from a citation; null when browsing the whole doc. */
-  highlight: Highlight | null;
 }
 
 function CenterMessage({ children }: { children: React.ReactNode }) {
@@ -104,17 +84,10 @@ function SummaryPanel({
   );
 }
 
-export function DocumentViewer({
-  view,
-  onClose,
-  onAskQuestion,
-}: {
-  view: SourceView | null;
-  onClose?: () => void;
-  /** Called when a suggested-question chip is clicked — the parent drops it into
-   *  the chat input and switches to the Chat tab. */
-  onAskQuestion?: (q: string) => void;
-}) {
+export function DocumentViewer() {
+  const view = useUIStore((s) => s.source);
+  const onClose = useUIStore((s) => s.closeSource);
+  const onAskQuestion = useUIStore((s) => s.askQuestion);
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -252,15 +225,13 @@ export function DocumentViewer({
               {t("source")}
             </span>
           )}
-          {onClose && (
-            <IconButton
-              label={t("closeSource")}
-              onClick={onClose}
-              className="h-8 w-8"
-            >
-              <X className="h-4 w-4" aria-hidden />
-            </IconButton>
-          )}
+          <IconButton
+            label={t("closeSource")}
+            onClick={onClose}
+            className="h-8 w-8"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </IconButton>
         </div>
       </div>
       {doc.summary && (

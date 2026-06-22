@@ -1,81 +1,49 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { FileText, Menu, MessagesSquare, X } from "lucide-react";
 import { Sidebar } from "@/app/components/Sidebar";
 import { Chat } from "@/app/components/Chat";
-import { DocumentViewer, type SourceView } from "@/app/components/DocumentViewer";
+import { DocumentViewer } from "@/app/components/DocumentViewer";
 import { ResizeHandle } from "@/app/components/ResizeHandle";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { cn } from "@/app/components/ui/cn";
-import { useConversations } from "@/app/lib/useConversations";
-import { refineHighlight, type Citation } from "@/app/lib/api";
-
-type Tab = "chat" | "source";
+import {
+  useConversationsBootstrap,
+  useConversationStore,
+} from "@/app/lib/stores/conversationStore";
+import { useUIStore } from "@/app/lib/stores/uiStore";
 
 const SIDEBAR_PX = 260;
 const HANDLE_PX = 6;
-const SPLIT_KEY = "chatViewerSplit";
-const MIN_RATIO = 0.2;
-const MAX_RATIO = 0.8;
 
 export default function Home() {
-  const [source, setSource] = useState<SourceView | null>(null);
-  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(
-    null,
-  );
-  const [tab, setTab] = useState<Tab>("chat");
-  // A suggested question from the doc viewer, handed to Chat to drop into its
-  // input (cleared once consumed). Crosses Source → Chat (opposite of onCite).
-  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [ratio, setRatio] = useState(0.5);
+  // Conversation state is loaded once here (mount summaries + lazy messages);
+  // Chat/Sidebar read it directly from the store.
+  useConversationsBootstrap();
+  const activeId = useConversationStore((s) => s.activeId);
+
+  const tab = useUIStore((s) => s.tab);
+  const setTab = useUIStore((s) => s.setTab);
+  const hasSource = useUIStore((s) => s.source !== null);
+  const drawerOpen = useUIStore((s) => s.drawerOpen);
+  const setDrawerOpen = useUIStore((s) => s.setDrawerOpen);
+  const ratio = useUIStore((s) => s.ratio);
+  const setRatio = useUIStore((s) => s.setRatio);
+  const hydrateRatio = useUIStore((s) => s.hydrateRatio);
+
   const reduceMotion = useReducedMotion();
   const t = useTranslations("common");
   const tNav = useTranslations("nav");
   const gridRef = useRef<HTMLDivElement>(null);
 
-  const {
-    conversations,
-    activeId,
-    active,
-    setActiveMessages,
-    setActiveDocumentIds,
-    removeDocumentEverywhere,
-    newConversation,
-    selectConversation,
-    renameConversation,
-    deleteConversation,
-  } = useConversations();
-
-  // Lightweight summaries (id + title), most-recently-updated first, so the
-  // sidebar list doesn't carry full message arrays.
-  const summaries = useMemo(
-    () =>
-      [...conversations]
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((c) => ({ id: c.id, title: c.title })),
-    [conversations],
-  );
-
-  // Load the persisted split ratio after mount (avoids a hydration mismatch on
+  // Read the persisted split ratio after mount (avoids a hydration mismatch on
   // the inline CSS vars).
   useEffect(() => {
-    const stored = Number(localStorage.getItem(SPLIT_KEY));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration of persisted split
-    if (stored >= MIN_RATIO && stored <= MAX_RATIO) setRatio(stored);
-  }, []);
-
-  const onRatio = useCallback((r: number) => {
-    setRatio(r);
-    try {
-      localStorage.setItem(SPLIT_KEY, String(r));
-    } catch {
-      /* persistence is best-effort */
-    }
-  }, []);
+    hydrateRatio();
+  }, [hydrateRatio]);
 
   const getRegion = useCallback(() => {
     const el = gridRef.current;
@@ -87,76 +55,14 @@ export default function Home() {
     };
   }, []);
 
-  // Each citation click gets an id; a refine result only applies if its click is
-  // still the latest, so a slow refine can't clobber a newer click.
-  const citeReqRef = useRef(0);
-
-  async function onCite(c: Citation, answerSentence?: string) {
-    const reqId = ++citeReqRef.current;
-    // 1. Instant coarse highlight from the citation's own range.
-    setSource({
-      documentId: c.document_id,
-      highlight: {
-        charStart: c.char_start,
-        charEnd: c.char_end,
-        page: c.page,
-        bbox: c.bbox,
-        nonce: Date.now(),
-      },
-    });
-    setTab("source"); // jump to the source on mobile (no-op visually on desktop)
-
-    // 2. Refine against the answer sentence at the [n] marker, then tighten.
-    if (!answerSentence) return;
-    try {
-      const r = await refineHighlight(c.chunk_id, answerSentence);
-      if (citeReqRef.current !== reqId) return; // superseded by a newer click
-      if (!r.narrowed) return; // no-op narrow returns the whole chunk — keep coarse
-      setSource({
-        documentId: c.document_id,
-        highlight: {
-          charStart: r.char_start,
-          charEnd: r.char_end,
-          page: r.page,
-          bbox: r.bbox,
-          nonce: Date.now(), // re-scroll + re-pulse to the tighter range
-        },
-      });
-    } catch {
-      /* keep the coarse highlight — refine is best-effort */
-    }
-  }
-
-  function openDocument(id: string) {
-    setSource({ documentId: id, highlight: null });
-    setTab("source");
-    setDrawerOpen(false);
-  }
-
   // Close the mobile drawer on Escape.
   useEffect(() => {
     if (!drawerOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawerOpen(false);
+    const onKey = (e: KeyboardEvent) =>
+      e.key === "Escape" && setDrawerOpen(false);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
-
-  const sidebarProps = {
-    conversations: summaries,
-    activeConversationId: activeId,
-    onNewConversation: newConversation,
-    onSelectConversation: selectConversation,
-    onRenameConversation: renameConversation,
-    onDeleteConversation: deleteConversation,
-    onOpenDocument: openDocument,
-    onDocumentDeleted: (id: string) => {
-      setSource((s) => (s?.documentId === id ? null : s));
-      removeDocumentEverywhere(id); // prune from every chat's scope
-    },
-    activeDocumentId: source?.documentId,
-    activeCollectionId,
-    onSelectCollection: setActiveCollectionId,
-  };
+  }, [drawerOpen, setDrawerOpen]);
 
   return (
     <div
@@ -181,7 +87,7 @@ export default function Home() {
 
       {/* Sidebar — desktop column */}
       <aside className="hidden min-h-0 border-r border-border lg:block">
-        <Sidebar {...sidebarProps} />
+        <Sidebar />
       </aside>
 
       {/* Chat — column on desktop, tab panel on mobile */}
@@ -192,21 +98,12 @@ export default function Home() {
           "lg:block lg:flex-none",
         )}
       >
-        <Chat
-          key={activeId}
-          conversationId={activeId}
-          messages={active?.messages ?? []}
-          setMessages={setActiveMessages}
-          onCite={onCite}
-          documentIds={active?.documentIds}
-          onChangeDocumentIds={setActiveDocumentIds}
-          pendingQuestion={pendingQuestion}
-          onPendingConsumed={() => setPendingQuestion(null)}
-        />
+        {/* key forces a remount on conversation switch, resetting input/busy. */}
+        <Chat key={activeId} />
       </section>
 
       {/* Resize handle — desktop only (its own grid track) */}
-      <ResizeHandle ratio={ratio} onRatio={onRatio} getRegion={getRegion} />
+      <ResizeHandle ratio={ratio} onRatio={setRatio} getRegion={getRegion} />
 
       {/* Source viewer — column on desktop, tab panel on mobile */}
       <section
@@ -216,17 +113,7 @@ export default function Home() {
           "lg:block lg:flex-none",
         )}
       >
-        <DocumentViewer
-          view={source}
-          onClose={() => {
-            setSource(null);
-            setTab("chat");
-          }}
-          onAskQuestion={(q) => {
-            setPendingQuestion(q);
-            setTab("chat");
-          }}
-        />
+        <DocumentViewer />
       </section>
 
       {/* Mobile tab bar */}
@@ -250,7 +137,7 @@ export default function Home() {
           >
             <Icon className="h-4 w-4" aria-hidden />
             {label}
-            {id === "source" && source && tab !== "source" && (
+            {id === "source" && hasSource && tab !== "source" && (
               <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />
             )}
           </button>
@@ -290,7 +177,7 @@ export default function Home() {
                   </IconButton>
                 </div>
                 <div className="min-h-0 flex-1">
-                  <Sidebar {...sidebarProps} />
+                  <Sidebar />
                 </div>
               </div>
             </motion.aside>

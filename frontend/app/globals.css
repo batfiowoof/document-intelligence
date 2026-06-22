@@ -31,19 +31,19 @@
 }
 
 .dark {
-  --background: #000000; /* pure-black app canvas */
-  --surface: #0d0d0d; /* near-black panels/sidebar/bubbles */
-  --surface-muted: #1a1a1a; /* hover / subtle fills */
-  --border: #262626; /* visible hairline on pure black */
-  --foreground: #e5e7eb;
-  --muted-foreground: #94a3b8;
+  --background: #0d1117; /* soft dark canvas (off pure black) */
+  --surface: #161b22; /* panels/sidebar/bubbles */
+  --surface-muted: #1f2630; /* hover / subtle fills */
+  --border: #2a2f37; /* visible hairline without glare */
+  --foreground: #e6e8eb;
+  --muted-foreground: #9aa4b2;
 
-  --accent: #f5f5f5; /* near-white — monochrome buttons fit the pure-black canvas */
-  --accent-hover: #d4d4d4; /* dims slightly on hover */
-  --accent-foreground: #000000; /* black text on the white button */
+  --accent: #4f46e5; /* indigo-600 — white text on it is AA (≈6.3:1) */
+  --accent-hover: #6366f1; /* indigo-500 — brightens on hover */
+  --accent-foreground: #ffffff; /* white text on the indigo button */
 
-  --citation: rgba(255, 255, 255, 0.12); /* soft gray chip */
-  --citation-foreground: #e5e5e5; /* light gray */
+  --citation: rgba(99, 102, 241, 0.18); /* soft indigo chip */
+  --citation-foreground: #c7d2fe; /* indigo-200 */
   --highlight: rgba(251, 191, 36, 0.85);
   --highlight-foreground: #0b0e14;
 
@@ -51,8 +51,8 @@
   --warning: #f59e0b;
   --danger: #f87171;
 
-  --scrollbar-thumb: #2e2e2e;
-  --scrollbar-thumb-hover: #404040;
+  --scrollbar-thumb: #30363d;
+  --scrollbar-thumb-hover: #3d444d;
 }
 
 /* Map tokens into Tailwind's color/font system so utilities like
@@ -133,8 +133,8 @@ body {
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;

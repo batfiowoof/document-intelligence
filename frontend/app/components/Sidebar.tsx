@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   AlertTriangle,
@@ -26,6 +26,8 @@ import {
   type Collection,
   type DocumentItem,
 } from "@/app/lib/api";
+import { useConversationStore } from "@/app/lib/stores/conversationStore";
+import { useUIStore } from "@/app/lib/stores/uiStore";
 import { ThemeToggle } from "@/app/components/ThemeToggle";
 import { LanguageToggle } from "@/app/components/LanguageToggle";
 import { useAuth } from "@/app/components/AuthProvider";
@@ -33,25 +35,6 @@ import { Skeleton } from "@/app/components/ui/Skeleton";
 import { useToast } from "@/app/components/ui/Toast";
 import { useConfirm } from "@/app/components/ui/ConfirmDialog";
 import { cn } from "@/app/components/ui/cn";
-
-export interface ConversationSummary {
-  id: string;
-  title: string;
-}
-
-interface SidebarProps {
-  conversations: ConversationSummary[];
-  activeConversationId: string;
-  onNewConversation: () => void;
-  onSelectConversation: (id: string) => void;
-  onRenameConversation: (id: string, title: string) => void;
-  onDeleteConversation: (id: string) => void;
-  onOpenDocument: (id: string) => void;
-  onDocumentDeleted?: (id: string) => void;
-  activeDocumentId?: string;
-  activeCollectionId: string | null;
-  onSelectCollection: (id: string | null) => void;
-}
 
 const ACCEPT = ".pdf,.docx,.pptx,.xlsx,.csv,.html,.htm,.md,.markdown,.txt";
 const ALLOWED_EXT = [
@@ -115,19 +98,34 @@ function StatusLine({ doc }: { doc: DocumentItem }) {
   );
 }
 
-export function Sidebar({
-  conversations,
-  activeConversationId,
-  onNewConversation,
-  onSelectConversation,
-  onRenameConversation,
-  onDeleteConversation,
-  onOpenDocument,
-  onDocumentDeleted,
-  activeDocumentId,
-  activeCollectionId,
-  onSelectCollection,
-}: SidebarProps) {
+export function Sidebar() {
+  // Conversation list + actions from the store. Derive lightweight summaries
+  // (id + title), most-recently-updated first, off the raw store array — keyed
+  // off `storedConversations` so the sort/map only re-runs when it changes.
+  const storedConversations = useConversationStore((s) => s.conversations);
+  const activeConversationId = useConversationStore((s) => s.activeId);
+  const onNewConversation = useConversationStore((s) => s.newConversation);
+  const onSelectConversation = useConversationStore((s) => s.selectConversation);
+  const onRenameConversation = useConversationStore((s) => s.renameConversation);
+  const onDeleteConversation = useConversationStore((s) => s.deleteConversation);
+  const removeDocumentEverywhere = useConversationStore(
+    (s) => s.removeDocumentEverywhere,
+  );
+  const conversations = useMemo(
+    () =>
+      [...storedConversations]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((c) => ({ id: c.id, title: c.title })),
+    [storedConversations],
+  );
+
+  // Document selection + collection scope from the UI store.
+  const activeDocumentId = useUIStore((s) => s.source?.documentId);
+  const activeCollectionId = useUIStore((s) => s.activeCollectionId);
+  const onSelectCollection = useUIStore((s) => s.setActiveCollectionId);
+  const onOpenDocument = useUIStore((s) => s.openDocument);
+  const clearDocument = useUIStore((s) => s.clearDocument);
+
   const [docs, setDocs] = useState<DocumentItem[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [creating, setCreating] = useState(false);
@@ -247,7 +245,8 @@ export function Sidebar({
     if (!ok) return;
     try {
       await deleteDocument(doc.id);
-      onDocumentDeleted?.(doc.id);
+      clearDocument(doc.id); // drop it from the viewer if it's open
+      removeDocumentEverywhere(doc.id); // prune from every chat's scope
       await refresh();
     } catch {
       toast({ message: t("toast.deleteDocumentFailed"), variant: "error" });

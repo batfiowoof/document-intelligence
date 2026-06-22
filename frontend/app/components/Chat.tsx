@@ -25,7 +25,12 @@ import {
   type DocumentItem,
   type HistoryTurn,
 } from "@/app/lib/api";
-import type { Message } from "@/app/lib/useConversations";
+import {
+  useActiveConversation,
+  useConversationStore,
+  type Message,
+} from "@/app/lib/stores/conversationStore";
+import { useUIStore } from "@/app/lib/stores/uiStore";
 import { planCitations } from "@/app/lib/citations";
 import { tokenizeInline } from "@/app/lib/inlineMarkdown";
 import { Button } from "@/app/components/ui/Button";
@@ -391,28 +396,23 @@ function buildHistory(messages: Message[]): HistoryTurn[] {
     .map((m) => ({ role: m.role, content: m.content }));
 }
 
-export function Chat({
-  conversationId,
-  messages,
-  setMessages,
-  onCite,
-  documentIds,
-  onChangeDocumentIds,
-  pendingQuestion,
-  onPendingConsumed,
-}: {
-  conversationId: string;
-  messages: Message[];
-  setMessages: (updater: (messages: Message[]) => Message[]) => void;
-  onCite: (c: Citation, answerSentence?: string) => void;
-  documentIds: string[] | undefined;
-  onChangeDocumentIds: (ids: string[]) => void;
-  /** A starter question from the doc viewer to drop into the input (then cleared
-   *  via onPendingConsumed). Populates rather than auto-sends so the scope gate
-   *  is respected and the user can edit first. */
-  pendingQuestion?: string | null;
-  onPendingConsumed?: () => void;
-}) {
+export function Chat() {
+  // All conversation/UI state comes from the stores; the parent keys this
+  // component by activeId so a conversation switch remounts it (resetting the
+  // input, busy flag, and streaming refs below).
+  const active = useActiveConversation();
+  const conversationId = useConversationStore((s) => s.activeId);
+  const setMessages = useConversationStore((s) => s.setActiveMessages);
+  const onChangeDocumentIds = useConversationStore((s) => s.setActiveDocumentIds);
+  const onCite = useUIStore((s) => s.cite);
+  // A starter question from the doc viewer dropped into the input (then cleared).
+  // Populates rather than auto-sends so the scope gate is respected.
+  const pendingQuestion = useUIStore((s) => s.pendingQuestion);
+  const onPendingConsumed = useUIStore((s) => s.consumePendingQuestion);
+
+  const messages = useMemo(() => active?.messages ?? [], [active]);
+  const documentIds = active?.documentIds;
+
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
