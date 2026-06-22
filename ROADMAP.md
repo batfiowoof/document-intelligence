@@ -170,10 +170,14 @@ pointing at the overlap-tail copy.
   (step 4) is done but opt-in and cloud. Reranking would have surfaced the
   full-bullet chunk above the orphan tail here — consider a local cross-encoder to
   keep the fully local promise while improving ordering.
-- **Multi-line highlight merge.** *(still open)* The query-time narrowing (done)
-  picks one newline-delimited line; PDF line-wrapping means a bullet highlights only
-  its first visual line. Merge consecutive lines of the same bullet/sentence so the
-  highlight covers the whole claim.
+- **Multi-line highlight merge — ✅ done.** The query-time narrowing used to split a
+  PDF sentence on every physical-line `\n`, so a wrapped sentence/bullet highlighted
+  only its first visual line. Fixed in `app/rag/highlight.py` (the right layer — the
+  rect clip already handled multi-line ranges): `_soften_wraps` rejoins intra-sentence
+  wrap-`\n` into spaces (1:1 length, offsets unchanged) before sentence segmentation,
+  while `\n\n` block boundaries and list-item markers (`_LIST_ITEM_RE`) stay hard so
+  bullets/paragraphs still segment. PDF-only (gated on `bbox` present); text-path
+  chunks (docx/md/csv) are untouched. Tests in `tests/test_highlight.py`.
 
 ### Re-embedding after a chunker/parser change
 The chunker fix changes chunk boundaries, so existing documents must be re-ingested.
@@ -243,9 +247,10 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   or (b) on-by-default only on ≥12 GB hardware via an env knob (mirrors `LLM_MODEL`).
   Would have surfaced the full-bullet chunk over the orphan tail in the citation-bug
   session (supersedes "Enable reranking by default / go local" above).
-- **Multi-line highlight merge** *(also tracked under "Smaller follow-ups")*. Merge
-  consecutive same-bullet/sentence line rects in the `chunker.py` bbox mapping / the
-  PDF overlay so a wrapped bullet highlights fully, not just its first visual line.
+- **Multi-line highlight merge — ✅ done** *(also tracked under "Smaller follow-ups")*.
+  Fixed in `app/rag/highlight.py` (not the chunker/overlay — that was the wrong layer):
+  wrap-`\n` are rejoined before segmentation so a wrapped sentence/bullet highlights in
+  full, with `\n\n` and list markers kept as hard boundaries. PDF-only.
 - **Table-aware chunking.** Detect tables in `app/ingestion/parser.py` (PyMuPDF
   `page.find_tables()`), serialize to markdown, and keep a table as one chunk so it
   isn't split mid-row.

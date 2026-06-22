@@ -70,3 +70,73 @@ def test_no_overlap_leaves_chunk_unchanged():
     # Fail-safe: untouched, still chunk-granular.
     assert chunk["char_start"] == 100
     assert chunk["char_end"] == 100 + len(content)
+
+
+# --- PDF path: multi-line (wrap) merge ---------------------------------------
+# A PDF chunk carries per-physical-line bbox rects (the chunker emits one rect per
+# line, with the absolute char range [cs, ce) the line covers — the `\n` between
+# lines is not part of any rect). Its presence is what switches narrowing to the
+# wrap-aware segmentation.
+
+
+def _pdf_chunk(lines: list[str], base: int = 0) -> dict:
+    """A PDF-style chunk: lines joined by `\\n`, one bbox rect per physical line."""
+    content = "\n".join(lines)
+    rects: list[dict] = []
+    pos = base
+    for i, ln in enumerate(lines):
+        rects.append(
+            {"page": 1, "rect": [10.0, 10.0 * i, 200.0, 10.0 * i + 8.0],
+             "cs": pos, "ce": pos + len(ln)}
+        )
+        pos += len(ln) + 1  # skip the joining "\n"
+    return {
+        "content": content,
+        "char_start": base,
+        "char_end": base + len(content),
+        "bbox": rects,
+    }
+
+
+_WRAPPED_LINES = [
+    "Annual revenue grew steadily over the",   # sentence wraps across these
+    "fiscal year to four million dollars.",    # two physical lines
+    "- Marketing spend rose twelve percent.",  # bullet 1
+    "- Headcount increased by forty people.",  # bullet 2
+]
+
+
+def test_pdf_wrapped_sentence_highlights_all_wrapped_lines():
+    chunk = _pdf_chunk(_WRAPPED_LINES)
+    narrow_to_sentence("What was the annual revenue?", chunk)
+
+    span = chunk["content"][chunk["char_start"] : chunk["char_end"]]
+    # Covers both wrapped physical lines of the one sentence — including the wrap
+    # newline between them (regression: used to stop at the first visual line).
+    assert "Annual revenue" in span and "four million dollars." in span
+    assert "\n" in span
+    # The following bullet is a hard boundary — not swept into the sentence.
+    assert "Marketing" not in span
+    # bbox clipped to exactly the two wrapped lines, not the bullets.
+    assert len(chunk["bbox"]) == 2
+
+
+def test_pdf_bullets_are_not_merged_into_one_sentence():
+    chunk = _pdf_chunk(_WRAPPED_LINES)
+    narrow_to_sentence("How much did marketing spend rise?", chunk)
+
+    span = chunk["content"][chunk["char_start"] : chunk["char_end"]]
+    # The list-item `\n` stays a hard boundary, so a bullet highlights on its own.
+    assert span == "- Marketing spend rose twelve percent."
+    assert len(chunk["bbox"]) == 1
+
+
+def test_text_path_newlines_still_segment_per_line():
+    # No bbox => text path => the wrap-softening must NOT run, so each newline-
+    # delimited line stays its own segment (docx/md/csv behaviour is unchanged).
+    content = "Alpha line about cats\nBeta line about dogs\nGamma line about birds"
+    chunk = {"content": content, "char_start": 0, "char_end": len(content)}
+    narrow_to_sentence("Tell me about dogs", chunk)
+
+    span = content[chunk["char_start"] : chunk["char_end"]]
+    assert span == "Beta line about dogs"

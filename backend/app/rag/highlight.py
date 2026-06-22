@@ -30,8 +30,19 @@ from typing import Any
 # and headings — which often carry no terminal punctuation — still segment into
 # units instead of collapsing to one whole-chunk "sentence". Good enough for
 # highlighting; we never need linguistically perfect segmentation.
+#
+# Caveat this regex alone can't handle: a PDF wraps one logical sentence across
+# several physical lines, and the parser emits a `\n` between each (parser.py) —
+# so a wrapped sentence would split into per-visual-line fragments and the
+# highlight would cover only one line. `_soften_wraps` (PDF path only) rejoins
+# those wrap-`\n` into spaces *before* this regex runs, so a wrapped sentence is
+# one segment again while real line/list/paragraph boundaries are preserved.
 _SENTENCE_RE = re.compile(r"[^.!?\n]*[.!?]+|[^\n]+")
 _WORD_RE = re.compile(r"[a-z0-9]+")
+
+# A physical line that *starts a new list item* (so the `\n` before it is a real
+# boundary, not a wrap). Common bullet glyphs + ordered-list markers (`1.`, `a)`).
+_LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-*•‣◦▪·–—]|\d+[.)]|[A-Za-z][.)])\s")
 
 # Genuinely unsegmentable chunks fall back to a sliding window of this many words.
 _WINDOW_WORDS = 30
@@ -44,6 +55,30 @@ _STOPWORDS = frozenset(
 
 def _keywords(text: str) -> set[str]:
     return {w for w in _WORD_RE.findall(text.lower()) if w not in _STOPWORDS}
+
+
+def _soften_wraps(content: str) -> str:
+    """Turn intra-sentence wrap-`\\n` into spaces so a sentence wrapped across PDF
+    visual lines segments as one unit (PDF path only — see `_SENTENCE_RE`).
+
+    A single `\\n` is a *soft* wrap (→ space) unless it's a block boundary (part of
+    a `\\n\\n`) or the next line starts a new list item — those stay hard so lists,
+    paragraphs, and headings keep segmenting. The substitution is 1 char → 1 char,
+    so every offset still maps back into the original `content`/`extracted_text`.
+    """
+    n = len(content)
+    out = list(content)
+    for i, ch in enumerate(content):
+        if ch != "\n":
+            continue
+        prev = content[i - 1] if i > 0 else "\n"
+        nxt = content[i + 1] if i + 1 < n else "\n"
+        if prev == "\n" or nxt == "\n":
+            continue  # blank-line / block boundary — keep it hard
+        if _LIST_ITEM_RE.match(content, i + 1):
+            continue  # next line is a new list item — keep the boundary
+        out[i] = " "
+    return "".join(out)
 
 
 def _sentences(content: str) -> list[tuple[int, str]]:
@@ -95,11 +130,16 @@ def narrow_to_sentence(question: str, chunk: dict[str, Any]) -> None:
     if not q_words:
         return
 
-    sentences = _sentences(content)
+    # PDFs emit a `\n` per visual line, so a wrapped sentence would over-segment.
+    # Rejoin wrap-`\n` to spaces (same length → offsets unchanged) for PDF chunks
+    # only; text-path chunks (docx/md/csv, empty bbox) keep their logical newlines.
+    seg = _soften_wraps(content) if chunk.get("bbox") else content
+
+    sentences = _sentences(seg)
     if len(sentences) <= 1:
         # Single run-on with no boundaries: slide a window instead of highlighting
         # the whole chunk. If even that finds no keyword, leave it whole.
-        span = _best_window(content, q_words)
+        span = _best_window(seg, q_words)
         if span is None:
             return
         rel_start, rel_end = span
