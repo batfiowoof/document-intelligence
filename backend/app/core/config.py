@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     # fits in the prompt (see app/rag/prompt.py). Subtracted from the window so a
     # long answer can't be front-truncated into dropping the citation rules.
     answer_reserve_tokens: int = 1024
+    # Hard cap on generated answer length (Ollama `num_predict`). Bounds the
+    # streaming answer so a degenerate repetition loop — a local 7B model
+    # partially offloaded to CPU can fall into one, and `repeat_penalty` only
+    # curbs *verbatim* repeats, not paraphrased wandering — terminates instead of
+    # generating until `num_ctx` is exhausted. Kept ≤ answer_reserve_tokens so a
+    # full-length answer still fits the headroom reserved in build_messages().
+    answer_max_tokens: int = 1024
     # Secondary, cheap cap on how many prior turns to consider — the real bound is
     # the num_ctx-derived char budget in build_messages(). Keeps pathological chats
     # from doing needless work.

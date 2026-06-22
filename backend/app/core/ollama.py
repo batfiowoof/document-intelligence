@@ -103,6 +103,10 @@ class OllamaClient:
                 # Discourage verbatim repetition loops (the 3B model would echo the
                 # context block several times before answering). Does not cap length.
                 "repeat_penalty": settings.llm_repeat_penalty,
+                # Hard length cap so a paraphrased degeneration loop (which
+                # repeat_penalty does NOT stop) terminates instead of generating
+                # until num_ctx is exhausted. See config.answer_max_tokens.
+                "num_predict": settings.answer_max_tokens,
             },
         }
         async with httpx.AsyncClient(timeout=None) as client:
