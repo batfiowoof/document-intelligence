@@ -12,10 +12,13 @@ import {
   RotateCw,
   Send,
   Square,
+  ThumbsDown,
+  ThumbsUp,
 } from "lucide-react";
 import {
   listCollections,
   listDocuments,
+  setMessageFeedback,
   streamQuery,
   type Citation,
   type Collection,
@@ -25,6 +28,7 @@ import {
 import type { Message } from "@/app/lib/useConversations";
 import { planCitations } from "@/app/lib/citations";
 import { Button } from "@/app/components/ui/Button";
+import { IconButton } from "@/app/components/ui/IconButton";
 import { cn } from "@/app/components/ui/cn";
 import { useToast } from "@/app/components/ui/Toast";
 
@@ -67,6 +71,50 @@ function AnswerText({
         return <Fragment key={i}>{part}</Fragment>;
       })}
     </>
+  );
+}
+
+/** 👍/👎 controls under a completed assistant answer. `value` is the current vote
+ *  (1 up / -1 down / null none); clicking the active thumb again un-votes. */
+function FeedbackButtons({
+  value,
+  onVote,
+}: {
+  value: -1 | 1 | null | undefined;
+  onVote: (choice: "up" | "down") => void;
+}) {
+  const t = useTranslations("chat");
+  return (
+    <div className="mt-1.5 flex items-center gap-0.5">
+      <IconButton
+        label={t("feedbackGood")}
+        aria-pressed={value === 1}
+        onClick={() => onVote("up")}
+        className="h-7 w-7"
+      >
+        <ThumbsUp
+          className={cn(
+            "h-3.5 w-3.5",
+            value === 1 ? "text-accent fill-current" : "text-muted-foreground",
+          )}
+          aria-hidden
+        />
+      </IconButton>
+      <IconButton
+        label={t("feedbackBad")}
+        aria-pressed={value === -1}
+        onClick={() => onVote("down")}
+        className="h-7 w-7"
+      >
+        <ThumbsDown
+          className={cn(
+            "h-3.5 w-3.5",
+            value === -1 ? "text-danger fill-current" : "text-muted-foreground",
+          )}
+          aria-hidden
+        />
+      </IconButton>
+    </div>
   );
 }
 
@@ -322,6 +370,8 @@ export function Chat({
   onCite,
   documentIds,
   onChangeDocumentIds,
+  pendingQuestion,
+  onPendingConsumed,
 }: {
   conversationId: string;
   messages: Message[];
@@ -329,6 +379,11 @@ export function Chat({
   onCite: (c: Citation, answerSentence?: string) => void;
   documentIds: string[] | undefined;
   onChangeDocumentIds: (ids: string[]) => void;
+  /** A starter question from the doc viewer to drop into the input (then cleared
+   *  via onPendingConsumed). Populates rather than auto-sends so the scope gate
+   *  is respected and the user can edit first. */
+  pendingQuestion?: string | null;
+  onPendingConsumed?: () => void;
 }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -356,12 +411,50 @@ export function Chat({
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
   }, [input]);
 
+  // A starter question handed in from the doc viewer: send it straight away, then
+  // signal it's consumed (clears the parent state so it won't refire). The
+  // empty-guard means the cleared (null) re-render is a no-op. `submit` reads the
+  // latest messages/scope because the effect re-runs exactly when a new question
+  // arrives, capturing the current closure.
+  useEffect(() => {
+    if (!pendingQuestion) return;
+    submit(pendingQuestion);
+    onPendingConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire only on a new pending question, not on every submit() identity change
+  }, [pendingQuestion, onPendingConsumed]);
+
   const updateLast = (fn: (msg: Message) => Message) =>
     setMessages((m) => {
       const copy = [...m];
       copy[copy.length - 1] = fn(copy[copy.length - 1]);
       return copy;
     });
+
+  // Record a 👍/👎 vote on a persisted answer (keyed by its ordinal). Optimistic:
+  // update the chip, persist, and revert + toast on failure. Clicking the active
+  // thumb again clears the vote.
+  const vote = (
+    ordinal: number,
+    current: -1 | 1 | null | undefined,
+    choice: "up" | "down",
+  ) => {
+    const value = choice === "up" ? 1 : -1;
+    const next: -1 | 1 | null = current === value ? null : value;
+    const prev: -1 | 1 | null = current ?? null;
+    const setFeedback = (fb: -1 | 1 | null) =>
+      setMessages((m) =>
+        m.map((msg) => (msg.ordinal === ordinal ? { ...msg, feedback: fb } : msg)),
+      );
+    setFeedback(next);
+    setMessageFeedback(
+      conversationId,
+      ordinal,
+      next === 1 ? "up" : next === -1 ? "down" : null,
+    ).catch(() => {
+      setFeedback(prev);
+      toast({ message: t("feedbackError"), variant: "error" });
+    });
+  };
 
   // Keep the newest message in view as it streams.
   useEffect(() => {
@@ -383,7 +476,12 @@ export function Chat({
             updateLast((msg) => ({ ...msg, citations })),
           onToken: (delta) =>
             updateLast((msg) => ({ ...msg, content: msg.content + delta })),
-          onDone: () => setBusy(false),
+          onDone: (meta) => {
+            setBusy(false);
+            // The streamed answer's persisted ordinal — needed to attach feedback.
+            if (meta.ordinal != null)
+              updateLast((msg) => ({ ...msg, ordinal: meta.ordinal! }));
+          },
         },
         ctrl.signal,
         documentIds,
@@ -406,8 +504,8 @@ export function Chat({
   // before it can ask. Legacy chats (`undefined`) query all docs, so they pass.
   const scopeEmpty = Array.isArray(documentIds) && documentIds.length === 0;
 
-  function send() {
-    const question = input.trim();
+  function submit(raw: string) {
+    const question = raw.trim();
     if (!question || busy || scopeEmpty) return;
     setInput("");
     lastQuestionRef.current = question;
@@ -419,6 +517,10 @@ export function Chat({
       { role: "assistant", content: "", citations: [] },
     ]);
     ask(question, historyRef.current);
+  }
+
+  function send() {
+    submit(input);
   }
 
   function retry() {
@@ -520,6 +622,14 @@ export function Chat({
                   />
                   {t("thinking")}
                 </span>
+              )}
+              {/* Rate a completed, persisted answer. Hidden while it's still
+                  streaming and for errored/unsaved turns. */}
+              {m.content && !m.error && m.ordinal != null && !(isLast && busy) && (
+                <FeedbackButtons
+                  value={m.feedback}
+                  onVote={(choice) => vote(m.ordinal!, m.feedback, choice)}
+                />
               )}
             </motion.div>
           );

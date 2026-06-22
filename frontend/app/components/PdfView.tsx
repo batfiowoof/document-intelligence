@@ -38,6 +38,8 @@ export function PdfView({ fileUrl, pageDims, highlight }: PdfViewProps) {
   const [width, setWidth] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  // The first highlight rect on the cited page — the precise scroll anchor.
+  const highlightRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
 
   // Track the container width so pages render at the available width (and the
@@ -52,15 +54,25 @@ export function PdfView({ fileUrl, pageDims, highlight }: PdfViewProps) {
     return () => ro.disconnect();
   }, []);
 
-  // Scroll the cited page into view and let it pulse when a citation is clicked.
+  // Scroll the cited highlight into view and let it pulse when a citation is
+  // clicked. Prefer the exact rect (so it works within a tall or single page,
+  // where scrolling only to the page top leaves the passage off-screen); fall
+  // back to the page top when the chunk has no bbox geometry. `width` is a dep
+  // because the rects/pages only mount once the container width is measured.
   useEffect(() => {
     if (!highlight) return;
-    const el = pageRefs.current.get(highlight.page);
-    el?.scrollIntoView({
-      behavior: reduceMotion ? "auto" : "smooth",
-      block: "start",
-    });
-  }, [highlight, numPages, reduceMotion]);
+    if (highlightRef.current) {
+      highlightRef.current.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "center",
+      });
+    } else {
+      pageRefs.current.get(highlight.page)?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    }
+  }, [highlight, numPages, width, reduceMotion]);
 
   return (
     <div ref={containerRef} className="flex-1 overflow-auto bg-surface-muted">
@@ -107,6 +119,12 @@ export function PdfView({ fileUrl, pageDims, highlight }: PdfViewProps) {
                 {rects.map((b, idx) => (
                   <div
                     key={`${highlight?.nonce}-${idx}`}
+                    // Anchor the scroll to the first rect on the cited start page.
+                    ref={
+                      idx === 0 && pageNumber === highlight?.page
+                        ? highlightRef
+                        : undefined
+                    }
                     aria-hidden
                     className={
                       "pointer-events-none absolute rounded-sm bg-highlight/40 ring-1 ring-highlight" +

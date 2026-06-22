@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import logging
 
+from app.core.config import settings
 from app.core.ollama import ollama
 from app.db import queries
 from app.ingestion.chunker import chunk_document
 from app.ingestion.parser import parse_document
+from app.rag.summary import generate_summary
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +40,18 @@ async def ingest_document(
             return
         await queries.update_progress(org_id, document_id, 15)
 
-        # Embed in batches, advancing progress across the 15..90 band.
+        # Embed in batches, advancing progress across the 15..90 band. When a
+        # summary follows, the final batch passes keep_alive=0 so the embedder
+        # unloads before the summary LLM call loads (mirrors retrieval.py; the 8GB
+        # GPU runs models sequentially). Skip the unload when no summary is coming.
         embeddings: list[list[float]] = []
         total = len(chunks)
         for i in range(0, total, EMBED_BATCH):
             batch = [c["content"] for c in chunks[i : i + EMBED_BATCH]]
-            embeddings.extend(await ollama.embed(batch))
+            free_embedder = settings.summary_enabled and i + EMBED_BATCH >= total
+            embeddings.extend(
+                await ollama.embed(batch, keep_alive=0 if free_embedder else None)
+            )
             done = min(i + EMBED_BATCH, total)
             await queries.update_progress(
                 org_id, document_id, 15 + int(75 * done / total)
@@ -54,6 +62,23 @@ async def ingest_document(
         # replaces them instead of appending duplicates.
         await queries.delete_chunks(org_id, document_id)
         await queries.insert_chunks(org_id, document_id, chunks, embeddings)
+
+        # Post-ingest: a short summary + starter questions for the viewer. Wholly
+        # best-effort — any failure logs and leaves the doc summary-less; it must
+        # never block reaching 'ready'.
+        if settings.summary_enabled:
+            await queries.update_progress(org_id, document_id, 97)
+            try:
+                summary, questions = await generate_summary(parsed.text)
+                if summary or questions:
+                    await queries.update_document_summary(
+                        org_id, document_id, summary, questions
+                    )
+            except Exception:
+                logger.warning(
+                    "Summary step failed for %s", document_id, exc_info=True
+                )
+
         await queries.set_document_status(
             org_id,
             document_id,

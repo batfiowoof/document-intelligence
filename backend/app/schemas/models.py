@@ -13,6 +13,14 @@ class ConversationRename(BaseModel):
     title: str
 
 
+class MessageFeedback(BaseModel):
+    """A 👍/👎 vote on one assistant answer, addressed by its per-conversation
+    ordinal. `rating=None` clears an existing vote (un-vote)."""
+
+    message_ordinal: int
+    rating: Literal["up", "down"] | None = None
+
+
 class ChatTurn(BaseModel):
     """One prior turn of the conversation, sent so retrieval + answering can be
     history-aware. The assistant's `[n]` markers (stale numbering) are stripped

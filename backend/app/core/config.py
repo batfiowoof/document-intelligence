@@ -99,6 +99,12 @@ class Settings(BaseSettings):
     # Queue (Phase 2 worker) — Redis backing the ARQ ingestion worker.
     redis_url: str = "redis://localhost:6379"
 
+    # Document summaries — a post-ingest LLM step generates a short summary + 3
+    # starter questions per document (app/rag/summary.py), shown in the viewer.
+    # On by default; set false on constrained setups to skip the extra LLM load
+    # per upload (the embedder is unloaded first so the summary call fits the GPU).
+    summary_enabled: bool = True
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -25,6 +25,11 @@ export interface DocumentDetail extends DocumentItem {
   mime: string | null;
   /** Per-page [width, height] in PDF points; keyed by page number (PDFs only). */
   page_dims: Record<string, [number, number]> | null;
+  /** Post-ingest LLM summary; null for docs ingested before the feature or when
+   *  SUMMARY_ENABLED is off. */
+  summary: string | null;
+  /** 3 starter questions the document can answer; null when there's no summary. */
+  suggested_questions: string[] | null;
 }
 
 export interface Citation {
@@ -147,6 +152,8 @@ export interface ConversationMessage {
   content: string;
   citations: Citation[] | null;
   ordinal: number;
+  /** Persisted 👍/👎 vote: 1 = up, -1 = down, null = no vote. */
+  feedback: -1 | 1 | null;
 }
 
 /** Sidebar summary (no messages). `document_ids` is the tri-state scope:
@@ -201,6 +208,22 @@ export async function deleteConversation(id: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete conversation");
 }
 
+/** Record (or clear) a 👍/👎 vote on one assistant answer, keyed by the answer's
+ *  per-conversation ordinal. `rating: null` un-votes. Throws on non-2xx so callers
+ *  can revert an optimistic UI update. */
+export async function setMessageFeedback(
+  conversationId: string,
+  messageOrdinal: number,
+  rating: "up" | "down" | null,
+): Promise<void> {
+  const res = await fetch(`${API_URL}/conversations/${conversationId}/feedback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({ message_ordinal: messageOrdinal, rating }),
+  });
+  if (!res.ok) throw new Error("Failed to save feedback");
+}
+
 /** Tightened highlight returned by the click-time refine. */
 export interface RefinedHighlight {
   char_start: number;
@@ -234,7 +257,9 @@ export async function refineHighlight(
 interface StreamHandlers {
   onCitations: (citations: Citation[]) => void;
   onToken: (delta: string) => void;
-  onDone: () => void;
+  /** `meta.ordinal` is the persisted assistant-turn ordinal (the client keys
+   *  answer feedback off it), or null for stateless/legacy clients. */
+  onDone: (meta: { ordinal: number | null }) => void;
 }
 
 /**
@@ -295,7 +320,10 @@ export async function streamQuery(
       const data = dataLines.join("\n");
       if (event === "citations") handlers.onCitations(JSON.parse(data));
       else if (event === "token") handlers.onToken(JSON.parse(data));
-      else if (event === "done") handlers.onDone();
+      else if (event === "done") {
+        const meta = data ? JSON.parse(data) : {};
+        handlers.onDone({ ordinal: meta.ordinal ?? null });
+      }
     }
   }
 }

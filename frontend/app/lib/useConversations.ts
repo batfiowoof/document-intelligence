@@ -17,6 +17,12 @@ export interface Message {
   content: string;
   citations?: Citation[];
   error?: boolean;
+  /** Per-conversation ordinal of the persisted turn. Present once the turn has
+   *  been saved server-side (assistant turns get it from the stream's `done`
+   *  event); answer feedback is keyed off it. */
+  ordinal?: number;
+  /** Persisted 👍/👎 vote on an assistant answer: 1 = up, -1 = down. */
+  feedback?: -1 | 1 | null;
 }
 
 export interface StoredConversation {
@@ -140,6 +146,8 @@ export function useConversations() {
                     role: m.role,
                     content: m.content,
                     citations: m.citations ?? undefined,
+                    ordinal: m.ordinal,
+                    feedback: m.feedback,
                   })),
                 }
               : c,

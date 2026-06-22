@@ -79,13 +79,20 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
     # the stream is aborted mid-answer.
     convo_id = body.conversation_id
 
-    async def _persist(role: str, content: str, cites: list[dict] | None = None):
+    async def _persist(
+        role: str, content: str, cites: list[dict] | None = None
+    ) -> int | None:
+        """Persist one turn (best-effort) and return its assigned ordinal so the
+        assistant turn's ordinal can ride out in the `done` event (the client keys
+        answer feedback off it). Returns None when there's no conversation to
+        persist into or the write fails."""
         if not convo_id:
-            return
+            return None
         try:
-            await queries.append_message(org_id, convo_id, role, content, cites)
+            return await queries.append_message(org_id, convo_id, role, content, cites)
         except Exception:
             logger.warning("Failed to persist %s message", role, exc_info=True)
+            return None
 
     if convo_id:
         try:
@@ -108,8 +115,8 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
                 "to your question."
             )
             yield {"event": "token", "data": json.dumps(answer)}
-            await _persist("assistant", answer)
-            yield {"event": "done", "data": "{}"}
+            ordinal = await _persist("assistant", answer)
+            yield {"event": "done", "data": json.dumps({"ordinal": ordinal})}
             return
 
         messages = build_messages(body.question, chunks, history=history)
@@ -119,8 +126,8 @@ async def query(body: QueryRequest, org_id: str = Depends(get_org_id)):
             yield {"event": "token", "data": json.dumps(delta)}
 
         # Persist the assistant turn with the raw citations the client re-renders.
-        await _persist("assistant", "".join(parts), citations)
-        yield {"event": "done", "data": "{}"}
+        ordinal = await _persist("assistant", "".join(parts), citations)
+        yield {"event": "done", "data": json.dumps({"ordinal": ordinal})}
 
     return EventSourceResponse(event_gen())
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { AlertTriangle, FileText, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, FileText, Sparkles, X } from "lucide-react";
 import {
   getDocument,
   getDocumentFileUrl,
@@ -13,6 +13,7 @@ import {
 import { Button } from "@/app/components/ui/Button";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { Skeleton } from "@/app/components/ui/Skeleton";
+import { cn } from "@/app/components/ui/cn";
 
 // react-pdf/pdf.js are browser-only — load the viewer on the client only.
 const PdfView = dynamic(
@@ -50,12 +51,69 @@ function CenterMessage({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Collapsible panel under the viewer header showing the post-ingest summary and
+ *  starter-question chips. A chip click hands the question up to the chat. */
+function SummaryPanel({
+  summary,
+  questions,
+  defaultOpen,
+  onAsk,
+}: {
+  summary: string;
+  questions: string[];
+  defaultOpen: boolean;
+  onAsk?: (q: string) => void;
+}) {
+  const t = useTranslations("viewer");
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="border-b border-border bg-surface-muted/40">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+      >
+        <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
+        <span className="flex-1">{t("summaryTitle")}</span>
+        <ChevronDown
+          className={cn("h-4 w-4 transition-transform", open && "rotate-180")}
+          aria-hidden
+        />
+      </button>
+      {open && (
+        <div className="space-y-3 px-4 pb-3">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {summary}
+          </p>
+          {questions.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {questions.map((q, i) => (
+                <button
+                  key={i}
+                  onClick={() => onAsk?.(q)}
+                  className="rounded-full border border-border bg-surface px-3 py-1 text-left text-xs text-foreground transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DocumentViewer({
   view,
   onClose,
+  onAskQuestion,
 }: {
   view: SourceView | null;
   onClose?: () => void;
+  /** Called when a suggested-question chip is clicked — the parent drops it into
+   *  the chat input and switches to the Chat tab. */
+  onAskQuestion?: (q: string) => void;
 }) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -205,6 +263,17 @@ export function DocumentViewer({
           )}
         </div>
       </div>
+      {doc.summary && (
+        // Re-key on highlight presence so the panel collapses when a citation is
+        // being read and expands when browsing the whole doc.
+        <SummaryPanel
+          key={`${doc.id}-${highlight ? 1 : 0}`}
+          summary={doc.summary}
+          questions={doc.suggested_questions ?? []}
+          defaultOpen={!highlight}
+          onAsk={onAskQuestion}
+        />
+      )}
       {pdf ? (
         fileUrl ? (
           <PdfView

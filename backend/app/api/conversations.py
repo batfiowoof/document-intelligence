@@ -11,9 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.auth import get_org_id
 from app.db import queries
-from app.schemas.models import ConversationRename
+from app.schemas.models import ConversationRename, MessageFeedback
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+_RATING = {"up": 1, "down": -1}
 
 
 @router.get("")
@@ -47,4 +49,21 @@ async def delete_conversation(
     conversation_id: str, org_id: str = Depends(get_org_id)
 ):
     await queries.delete_conversation(org_id, conversation_id)
+    return None
+
+
+@router.post("/{conversation_id}/feedback", status_code=204)
+async def set_feedback(
+    conversation_id: str,
+    body: MessageFeedback,
+    org_id: str = Depends(get_org_id),
+):
+    """Record (or clear) a 👍/👎 vote on one assistant answer. The vote is keyed by
+    (conversation_id, message_ordinal); `rating=null` un-votes."""
+    await queries.set_message_feedback(
+        org_id,
+        conversation_id,
+        body.message_ordinal,
+        _RATING.get(body.rating) if body.rating else None,
+    )
     return None

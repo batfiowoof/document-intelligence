@@ -261,11 +261,26 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   add Tesseract to the worker Dockerfile.
 
 ### C. Collaboration & product *(builds on saved conversations)*
-- **Answer feedback (👍/👎).** A `feedback(message_id, rating, org_id)` table +
-  endpoint; thumb buttons in `Chat.tsx`. Feeds the citation-accuracy eval (`backend/eval/`).
-- **Doc summaries + suggested questions.** A worker post-ingest step that asks the
-  LLM for a 2–3 sentence summary + 3 starter questions, stored on `documents`; shown
-  in the viewer / as chat chips.
+- **Answer feedback (👍/👎) — ✅ done (local).** `message_feedback`
+  (`0008_message_feedback.sql`), org-isolated like the conversations tables, keys a
+  vote by `(conversation_id, message_ordinal)` — `append_message` now `RETURNING
+  ordinal` and the query SSE `done` event carries that ordinal so the client can
+  attach feedback to a freshly-streamed answer; `get_conversation` left-joins the
+  vote so a reloaded thread shows the thumb state. `POST
+  /conversations/{id}/feedback` (rating up/down/null=clear) + `setMessageFeedback`
+  in `api.ts`; optimistic 👍/👎 `IconButton`s under each persisted assistant answer
+  in `Chat.tsx`. RLS tests in `backend/tests/test_feedback_rls.py`. Rating-only for
+  now; wiring it into the citation-accuracy eval (`backend/eval/`) is the follow-up.
+- **Doc summaries + suggested questions — ✅ done (local).** A best-effort
+  post-ingest worker step (`app/rag/summary.py`, gated by `SUMMARY_ENABLED`) asks
+  the LLM once for a 2–3 sentence summary + 3 starter questions, stored on
+  `documents` (`0009_doc_summaries.sql`, additive/nullable — **no re-embedding**).
+  The pipeline frees the embedder (`keep_alive=0` on the final embed batch) before
+  the summary LLM call so it fits the 8 GB GPU; any failure leaves the doc
+  summary-less and never blocks `ready`. `DocumentViewer` shows a collapsible
+  summary panel + question chips that drop into the chat input (Source → Chat wire
+  via `onAskQuestion`/`pendingQuestion`). New docs only — existing docs gain a
+  summary on re-ingest (`scripts.reingest_all`).
 - **Export / share an answer** to markdown/PDF with its citations.
 - **Team management.** `org_members.role` already exists — add an invite flow, shared
   collections, and roles (pairs with the user-scoped-vs-org-scoped note above).
@@ -278,7 +293,7 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
 
 ### Recommended order
 1. ✅ Saved conversations — unblocks feedback + export.
-2. Answer feedback + doc summaries (Area C, ride on #1).
+2. ✅ Answer feedback + doc summaries (Area C, ride on #1).
 3. Multi-line highlight merge + more file types (low-risk quality/coverage wins).
 4. Local reranker (after the VRAM decision) + OCR (after Tesseract is wired).
 5. Deploy + ops track.

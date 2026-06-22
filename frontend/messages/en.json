@@ -87,6 +87,9 @@
     "retry": "Retry",
     "citationAria": "Source {marker}: {filename}, page {page}. Click to view passage.",
     "errorToast": "Couldn't get an answer. Is the backend running?",
+    "feedbackGood": "Good answer",
+    "feedbackBad": "Bad answer",
+    "feedbackError": "Couldn't save your feedback.",
     "scopeAllDocuments": "All documents",
     "scopeSelect": "Select documents",
     "scopeCount": "{count, plural, one {# document} other {# documents}}",
@@ -111,7 +114,8 @@
     "citedPage": "Cited · p. {page}",
     "source": "Source",
     "closeSource": "Close source",
-    "noText": "No extracted text available for this document yet."
+    "noText": "No extracted text available for this document yet.",
+    "summaryTitle": "Summary & suggested questions"
   },
   "auth": {
     "notConfiguredTitle": "Authentication is enabled but not configured",

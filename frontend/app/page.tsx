@@ -27,6 +27,9 @@ export default function Home() {
     null,
   );
   const [tab, setTab] = useState<Tab>("chat");
+  // A suggested question from the doc viewer, handed to Chat to drop into its
+  // input (cleared once consumed). Crosses Source → Chat (opposite of onCite).
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [ratio, setRatio] = useState(0.5);
   const reduceMotion = useReducedMotion();
@@ -197,6 +200,8 @@ export default function Home() {
           onCite={onCite}
           documentIds={active?.documentIds}
           onChangeDocumentIds={setActiveDocumentIds}
+          pendingQuestion={pendingQuestion}
+          onPendingConsumed={() => setPendingQuestion(null)}
         />
       </section>
 
@@ -215,6 +220,10 @@ export default function Home() {
           view={source}
           onClose={() => {
             setSource(null);
+            setTab("chat");
+          }}
+          onAskQuestion={(q) => {
+            setPendingQuestion(q);
             setTab("chat");
           }}
         />

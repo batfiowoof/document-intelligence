@@ -73,10 +73,13 @@ async def get_conversation(
             return None
         msg_rows = await conn.fetch(
             """
-            SELECT role, content, citations, ordinal
-            FROM conversation_messages
-            WHERE conversation_id = $1
-            ORDER BY ordinal
+            SELECT m.role, m.content, m.citations, m.ordinal, f.rating AS feedback
+            FROM conversation_messages m
+            LEFT JOIN message_feedback f
+                ON f.conversation_id = m.conversation_id
+               AND f.message_ordinal = m.ordinal
+            WHERE m.conversation_id = $1
+            ORDER BY m.ordinal
             """,
             conversation_id,
         )
@@ -132,15 +135,19 @@ async def append_message(
     role: str,
     content: str,
     citations: list[dict[str, Any]] | None = None,
-) -> None:
+) -> int:
     """Append one message, assigning the next per-conversation ordinal in the same
-    statement so concurrent same-request user→assistant inserts stay ordered."""
+    statement so concurrent same-request user→assistant inserts stay ordered.
+
+    Returns the assigned ordinal so the caller (the query endpoint) can hand the
+    assistant turn's ordinal to the client, which keys answer feedback off it."""
     async with org_connection(org_id) as conn:
-        await conn.execute(
+        return await conn.fetchval(
             f"""
             INSERT INTO conversation_messages
                 (conversation_id, org_id, role, content, citations, ordinal)
             VALUES ($1, $2, $3, $4, $5::jsonb, {_NEXT_ORDINAL})
+            RETURNING ordinal
             """,
             conversation_id,
             org_id,
@@ -213,6 +220,44 @@ async def delete_conversation(org_id: str, conversation_id: str) -> bool:
     return row is not None
 
 
+# ---------- Answer feedback ----------
+async def set_message_feedback(
+    org_id: str,
+    conversation_id: str,
+    message_ordinal: int,
+    rating: int | None,
+) -> None:
+    """Set (or clear) a 👍/👎 vote on one assistant answer.
+
+    rating 1 / -1 upserts the row (one vote per (conversation_id, message_ordinal));
+    rating None clears it (un-vote). RLS scopes the write to this org; the
+    conversation_id FK + WITH CHECK keep a vote tied to a conversation in the org."""
+    async with org_connection(org_id) as conn:
+        if rating is None:
+            await conn.execute(
+                """
+                DELETE FROM message_feedback
+                WHERE conversation_id = $1 AND message_ordinal = $2
+                """,
+                conversation_id,
+                message_ordinal,
+            )
+            return
+        await conn.execute(
+            """
+            INSERT INTO message_feedback
+                (org_id, conversation_id, message_ordinal, rating)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (conversation_id, message_ordinal) DO UPDATE
+               SET rating = EXCLUDED.rating, updated_at = now()
+            """,
+            org_id,
+            conversation_id,
+            message_ordinal,
+            rating,
+        )
+
+
 # ---------- Documents ----------
 async def create_document(
     org_id: str,
@@ -255,7 +300,8 @@ async def get_document(org_id: str, document_id: str) -> dict[str, Any] | None:
         row = await conn.fetchrow(
             """
             SELECT id, collection_id, filename, mime, status, page_count, progress,
-                   error, extracted_text, page_dims, storage_path, created_at
+                   error, extracted_text, page_dims, summary, suggested_questions,
+                   storage_path, created_at
             FROM documents WHERE org_id = $1 AND id = $2
             """,
             org_id,
@@ -264,9 +310,11 @@ async def get_document(org_id: str, document_id: str) -> dict[str, Any] | None:
     if not row:
         return None
     doc = dict(row)
-    # page_dims is stored as jsonb; asyncpg returns it as a JSON string.
+    # page_dims / suggested_questions are jsonb; asyncpg returns them as JSON strings.
     if isinstance(doc.get("page_dims"), str):
         doc["page_dims"] = json.loads(doc["page_dims"])
+    if isinstance(doc.get("suggested_questions"), str):
+        doc["suggested_questions"] = json.loads(doc["suggested_questions"])
     return doc
 
 
@@ -312,6 +360,27 @@ async def update_progress(org_id: str, document_id: str, progress: int) -> None:
             "UPDATE documents SET progress = $2 WHERE id = $1",
             document_id,
             progress,
+        )
+
+
+async def update_document_summary(
+    org_id: str,
+    document_id: str,
+    summary: str | None,
+    suggested_questions: list[str],
+) -> None:
+    """Store the post-ingest LLM summary + starter questions. Best-effort caller
+    (pipeline) — never blocks reaching 'ready'. questions stored as a jsonb array."""
+    async with org_connection(org_id) as conn:
+        await conn.execute(
+            """
+            UPDATE documents
+            SET summary = $2, suggested_questions = $3::jsonb
+            WHERE id = $1
+            """,
+            document_id,
+            summary,
+            json.dumps(suggested_questions) if suggested_questions else None,
         )
 
 
