@@ -16,6 +16,7 @@ rendered PDF, so the frontend transform is a plain `point * scale`.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 
 import fitz  # pymupdf
@@ -41,6 +42,10 @@ class ParsedDocument:
     spans: list[SpanBox] = field(default_factory=list)
     # page_number -> [width, height] in PDF points (PDFs only).
     page_dims: dict[int, tuple[float, float]] = field(default_factory=dict)
+    # Char ranges [start, end) the chunker must keep whole (never split across a
+    # chunk boundary) even past CHUNK_SIZE — e.g. a serialized table, so its rows
+    # aren't cut apart. Empty for everything else (chunking is then unchanged).
+    atomic_ranges: list[tuple[int, int]] = field(default_factory=list)
 
     @property
     def page_count(self) -> int:
@@ -53,17 +58,56 @@ class ParsedDocument:
         return self.page_spans[-1][0] if self.page_spans else 1
 
 
+def _extract_tables(page) -> list[tuple[Any, str]]:
+    """Detected tables on a page as `(rect, markdown)`, or `[]`.
+
+    `find_tables()` is heuristic, so we guard every call and drop degenerate
+    detections (a single cell/row/column — usually a false positive). On any
+    failure the page just falls back to the plain text path (never breaks ingest).
+    """
+    try:
+        found = page.find_tables()
+    except Exception:
+        return []
+    out: list[tuple[Any, str]] = []
+    for t in getattr(found, "tables", []):
+        try:
+            rows = [["" if c is None else str(c) for c in r] for r in t.extract()]
+        except Exception:
+            continue
+        if len(rows) < 2 or max((len(r) for r in rows), default=0) < 2:
+            continue  # not a real table
+        md = _rows_to_markdown(rows)
+        if md:
+            out.append((fitz.Rect(t.bbox), md))
+    return out
+
+
 def _parse_pdf(data: bytes) -> ParsedDocument:
     doc = fitz.open(stream=data, filetype="pdf")
     parts: list[str] = []
     page_spans: list[tuple[int, int, int]] = []
     spans: list[SpanBox] = []
     page_dims: dict[int, tuple[float, float]] = {}
+    atomic_ranges: list[tuple[int, int]] = []
     cursor = 0
 
     for i, page in enumerate(doc, start=1):
         page_start = cursor
         page_dims[i] = (page.rect.width, page.rect.height)
+        # Tables are detected up front; their cell spans are skipped below and the
+        # table is re-emitted once as a single markdown block (kept whole by the
+        # chunker via `atomic_ranges`) so a table isn't split across chunks.
+        tables = _extract_tables(page)
+        emitted = [False] * len(tables)
+
+        def _table_at(bbox) -> int | None:
+            cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+            for ti, (rect, _md) in enumerate(tables):
+                if rect.contains((cx, cy)):
+                    return ti
+            return None
+
         # One pass over blocks -> lines -> spans, appending span text to the
         # shared buffer while recording each span's char range + bbox.
         data_dict = page.get_text("dict")
@@ -74,6 +118,27 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
                 for span in line.get("spans", []):
                     txt = span.get("text", "")
                     if not txt:
+                        continue
+                    ti = _table_at(span["bbox"]) if tables else None
+                    if ti is not None:
+                        # First cell of this table -> drop in the markdown block in
+                        # the table's reading position; the cell spans themselves are
+                        # skipped (their text now lives in the markdown).
+                        if not emitted[ti]:
+                            rect, md = tables[ti]
+                            if parts and not parts[-1].endswith("\n"):
+                                parts.append("\n")
+                                cursor += 1
+                            t_start = cursor
+                            parts.append(md)
+                            cursor += len(md)
+                            spans.append(
+                                SpanBox(t_start, cursor, i, tuple(rect))
+                            )
+                            atomic_ranges.append((t_start, cursor))
+                            parts.append("\n")
+                            cursor += 1
+                            emitted[ti] = True
                         continue
                     start = cursor
                     parts.append(txt)
@@ -100,6 +165,7 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
         page_spans=page_spans,
         spans=spans,
         page_dims=page_dims,
+        atomic_ranges=atomic_ranges,
     )
 
 

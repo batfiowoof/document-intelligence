@@ -131,6 +131,27 @@ def _merge_spans_to_rects(spans: list[SpanBox]) -> list[dict[str, Any]]:
     return rects
 
 
+def _respect_atomic(
+    start: int, end: int, atomic: list[tuple[int, int]]
+) -> tuple[int, bool]:
+    """Adjust a tentative chunk `end` so no atomic range is split, plus a flag for
+    whether the cut was forced (forced cuts advance without the usual overlap, so a
+    table isn't duplicated into the next chunk).
+
+    Two cases per range [a, b): the chunk *starts at/inside* a table → the whole
+    table is this chunk (`end = b`, even past CHUNK_SIZE); or a table *starts within*
+    this chunk's window → cut just before it (`end = a`) so the table starts fresh.
+    No range affected → the tentative `end` is returned unchanged (forced=False),
+    so empty `atomic` is exactly the original behaviour.
+    """
+    for a, b in atomic:
+        if a <= start < b:
+            return b, True
+        if start < a < end:
+            return a, True
+    return end, False
+
+
 def chunk_document(parsed: ParsedDocument) -> list[dict[str, Any]]:
     text = parsed.text
     n = len(text)
@@ -141,6 +162,7 @@ def chunk_document(parsed: ParsedDocument) -> list[dict[str, Any]]:
 
     # Span start offsets for fast range lookup (spans are emitted in order).
     span_starts = [s.char_start for s in parsed.spans]
+    atomic = sorted(parsed.atomic_ranges)
 
     while start < n:
         end = min(start + CHUNK_SIZE, n)
@@ -151,6 +173,12 @@ def chunk_document(parsed: ParsedDocument) -> list[dict[str, Any]]:
             brk = _best_break(text, start + step, end)
             if brk is not None:
                 end = brk
+
+        # Keep atomic regions (e.g. tables) whole — may push `end` out past
+        # CHUNK_SIZE (table is its own chunk) or pull it back before a table.
+        forced = False
+        if atomic:
+            end, forced = _respect_atomic(start, end, atomic)
 
         # Store the *stripped* char range so content == text[char_start:char_end]
         # exactly. That 1:1 mapping lets a query-time citation be narrowed to a
@@ -175,9 +203,11 @@ def chunk_document(parsed: ParsedDocument) -> list[dict[str, Any]]:
 
         if end >= n:
             break
-        # Advance to the overlap point, snapped to a word/line boundary so the next
-        # chunk never begins mid-word. `start + 1` floor guarantees forward progress.
-        start = _next_start(text, end - CHUNK_OVERLAP, start + 1, end)
+        # A forced (atomic) cut advances exactly to `end` with no backward overlap,
+        # so a table is neither split nor duplicated into the neighbouring chunk.
+        # Otherwise advance to the overlap point, snapped to a word/line boundary so
+        # the next chunk never begins mid-word. `start + 1` floor guarantees progress.
+        start = end if forced else _next_start(text, end - CHUNK_OVERLAP, start + 1, end)
 
     return chunks
 

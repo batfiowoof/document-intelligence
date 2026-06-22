@@ -123,3 +123,58 @@ def test_short_text_is_a_single_chunk():
 def test_empty_and_whitespace_text_yield_no_chunks():
     assert _chunks("") == []
     assert _chunks("   \n\n   ") == []
+
+
+# --- atomic ranges (table-aware chunking) ------------------------------------
+
+
+def _doc_atomic(text: str, atomic: list[tuple[int, int]]) -> ParsedDocument:
+    return ParsedDocument(
+        text=text, page_spans=[(1, 0, len(text))], spans=[], atomic_ranges=atomic
+    )
+
+
+def test_atomic_range_kept_whole_even_past_chunk_size():
+    pre = "Intro sentence number one. " * 40         # > one window of lead-in text
+    # A serialized table bigger than CHUNK_SIZE, so it can only stay whole by being
+    # its own (oversized) chunk. No trailing newline — mirrors `_rows_to_markdown`.
+    table = "| col a | col b |\n| --- | --- |\n" + "\n".join(
+        f"| row {i} value | other {i} |" for i in range(80)
+    )
+    post = "Closing sentence number two. " * 40
+    text = pre + "\n\n" + table + "\n\n" + post
+    a = len(pre) + 2
+    b = a + len(table)
+    assert text[a:b] == table  # range is exact
+    assert len(table) > CHUNK_SIZE  # the interesting case
+
+    chunks = chunk_document(_doc_atomic(text, [(a, b)]))
+
+    # The table is exactly one chunk, never sliced across a row.
+    table_chunks = [c for c in chunks if c["char_start"] == a]
+    assert len(table_chunks) == 1
+    assert table_chunks[0]["char_start"] == a and table_chunks[0]["char_end"] == b
+    assert table_chunks[0]["content"] == table
+
+    # No other chunk partially overlaps the table region.
+    for c in chunks:
+        cs, ce = c["char_start"], c["char_end"]
+        if cs < b and ce > a:  # overlaps the table at all
+            assert cs == a and ce == b, f"table split: [{cs},{ce}) vs [{a},{b})"
+
+    # Coverage still complete and offsets still exact.
+    assert chunks[0]["char_start"] == 0
+    assert chunks[-1]["char_end"] == len(text.rstrip())
+    for c in chunks:
+        assert c["content"] == text[c["char_start"] : c["char_end"]]
+
+
+def test_empty_atomic_is_a_no_op():
+    # With no atomic ranges the forced-cut path must never fire, so consecutive
+    # chunks still overlap (the normal contract) — identical to plain chunking.
+    text = _DOC
+    plain = chunk_document(_doc(text))
+    same = chunk_document(_doc_atomic(text, []))
+    assert plain == same
+    for prev, cur in zip(same, same[1:]):
+        assert cur["char_start"] < prev["char_end"]  # overlap preserved

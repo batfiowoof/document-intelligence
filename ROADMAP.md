@@ -256,9 +256,21 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   Fixed in `app/rag/highlight.py` (not the chunker/overlay — that was the wrong layer):
   wrap-`\n` are rejoined before segmentation so a wrapped sentence/bullet highlights in
   full, with `\n\n` and list markers kept as hard boundaries. PDF-only.
-- **Table-aware chunking.** Detect tables in `app/ingestion/parser.py` (PyMuPDF
-  `page.find_tables()`), serialize to markdown, and keep a table as one chunk so it
-  isn't split mid-row.
+- **Table-aware chunking — ✅ done (local).** `app/ingestion/parser.py` detects PDF
+  tables (PyMuPDF `page.find_tables()`, guarded — degenerate detections dropped, any
+  error falls back to the plain text path), serializes each to a markdown table
+  (reusing `_rows_to_markdown`), and emits it **once** in reading position as a single
+  synthetic span carrying the whole-table bbox; the cell spans inside the table rect
+  are skipped so the text isn't double-emitted. `ParsedDocument.atomic_ranges` (a new,
+  default-empty parser→chunker contract) lists char ranges the chunker must keep whole:
+  `chunk_document` snaps a chunk boundary out of any such range (a table is its own
+  chunk, even past `CHUNK_SIZE`) and advances without overlap so it's neither split nor
+  duplicated. Empty `atomic_ranges` ⇒ chunking is byte-for-byte unchanged (docx/txt/
+  pptx/csv/xlsx and table-free PDFs). Highlight is whole-table (per-cell offsets can't
+  survive markdown serialization — accepted). PDF-only; CSV/XLSX already serialize to
+  markdown upstream. Re-ingest to pick up new boundaries (`scripts.reingest_all`); no
+  migration. Tests: `tests/test_parser.py` (table → atomic markdown span, no double-
+  emit, end-to-end one-chunk) + `tests/test_chunker.py` (atomic kept whole, empty = no-op).
 
 ### B. Knowledge sources
 - **More file types — ✅ done (local).** `parser.py:parse_document` now also
@@ -317,6 +329,7 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
 ### Recommended order
 1. ✅ Saved conversations — unblocks feedback + export.
 2. ✅ Answer feedback + doc summaries (Area C, ride on #1).
-3. ✅ More file types — Multi-line highlight merge still open (low-risk quality wins).
-4. Local reranker (after the VRAM decision) + OCR (after Tesseract is wired).
+3. ✅ More file types + multi-line highlight merge (low-risk quality wins).
+4. ✅ Area A retrieval & answer quality: local reranker (CPU, opt-in by install) +
+   table-aware chunking. Remaining: OCR (after Tesseract is wired).
 5. Deploy + ops track.

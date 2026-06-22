@@ -15,6 +15,9 @@ from docx import Document as DocxDocument
 from pptx import Presentation
 from pptx.util import Inches
 
+import fitz
+
+from app.ingestion.chunker import chunk_document
 from app.ingestion.parser import ParsedDocument, parse_document
 
 
@@ -183,3 +186,79 @@ def test_empty_pptx_is_valid_doc():
     doc = parse_document(buf.getvalue(), "", "empty.pptx")
     # No slides -> empty text, still a valid single span.
     _assert_spans_tile(doc)
+
+
+# --- pdf table-aware chunking ------------------------------------------------
+
+
+def _build_table_pdf(
+    intro: str, cells: list[list[str]], outro: str
+) -> bytes:
+    """A one-page PDF: intro text, a ruled grid table, then outro text."""
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=400)
+    page.insert_text((40, 40), intro, fontsize=11)
+    x0, y0, col_w, row_h = 40, 80, 150, 30
+    for r, rowvals in enumerate(cells):
+        for c, val in enumerate(rowvals):
+            rect = fitz.Rect(
+                x0 + c * col_w, y0 + r * row_h,
+                x0 + (c + 1) * col_w, y0 + (r + 1) * row_h,
+            )
+            page.draw_rect(rect)
+            page.insert_text((rect.x0 + 5, rect.y0 + 20), val, fontsize=11)
+    page.insert_text((40, y0 + len(cells) * row_h + 40), outro, fontsize=11)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_pdf_table_becomes_one_atomic_markdown_chunk():
+    cells = [["Quarter", "Revenue"], ["Q1", "100"], ["Q2", "200"]]
+    data = _build_table_pdf(
+        "Quarterly results are summarized below.",
+        cells,
+        "Growth was strong across both quarters.",
+    )
+    doc = parse_document(data, "application/pdf", "report.pdf")
+
+    # The table is serialized to markdown in the extracted text.
+    assert "| Quarter | Revenue |" in doc.text
+    assert "| --- | --- |" in doc.text
+    assert "| Q1 | 100 |" in doc.text
+    # Surrounding prose is preserved, in reading order around the table.
+    assert doc.text.index("summarized") < doc.text.index("| Quarter")
+    assert doc.text.index("| Q2 | 200 |") < doc.text.index("Growth was strong")
+
+    # Cell text is not double-emitted (it lives only inside the markdown row).
+    assert doc.text.count("Q1") == 1
+
+    # One atomic range, exactly covering the markdown block.
+    assert len(doc.atomic_ranges) == 1
+    a, b = doc.atomic_ranges[0]
+    md = doc.text[a:b]
+    assert md.startswith("| Quarter | Revenue |")
+    assert md.rstrip().endswith("| Q2 | 200 |")
+
+    # A single synthetic span carries the whole-table bbox over that range.
+    table_spans = [s for s in doc.spans if s.char_start == a and s.char_end == b]
+    assert len(table_spans) == 1
+    assert table_spans[0].bbox[0] < table_spans[0].bbox[2]  # a real rectangle
+
+    # End-to-end: the chunker keeps the whole table in one chunk.
+    chunks = chunk_document(doc)
+    holding = [c for c in chunks if "| Quarter | Revenue |" in c["content"]]
+    assert len(holding) == 1
+    assert "| Q1 | 100 |" in holding[0]["content"]
+    assert "| Q2 | 200 |" in holding[0]["content"]
+
+
+def test_pdf_without_tables_has_no_atomic_ranges():
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((40, 60), "Just a paragraph of ordinary prose, no tables here.")
+    data = doc.tobytes()
+    doc.close()
+    parsed = parse_document(data, "application/pdf", "plain.pdf")
+    assert parsed.atomic_ranges == []
+    assert "ordinary prose" in parsed.text
