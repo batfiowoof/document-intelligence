@@ -266,8 +266,11 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   `chunk_document` snaps a chunk boundary out of any such range (a table is its own
   chunk, even past `CHUNK_SIZE`) and advances without overlap so it's neither split nor
   duplicated. Empty `atomic_ranges` ⇒ chunking is byte-for-byte unchanged (docx/txt/
-  pptx/csv/xlsx and table-free PDFs). Highlight is whole-table (per-cell offsets can't
-  survive markdown serialization — accepted). PDF-only; CSV/XLSX already serialize to
+  pptx/csv/xlsx and table-free PDFs). Highlight is **whole-table**: the synthetic span
+  carries an `is_table` flag (surfaced on its bbox rect) and the query-time narrowing
+  (`app/rag/highlight.py`) skips table chunks — markdown rows don't map linearly onto
+  the single table rect, so narrowing would carve a meaningless sub-strip. PDF-only;
+  CSV/XLSX already serialize to
   markdown upstream. Re-ingest to pick up new boundaries (`scripts.reingest_all`); no
   migration. Tests: `tests/test_parser.py` (table → atomic markdown span, no double-
   emit, end-to-end one-chunk) + `tests/test_chunker.py` (atomic kept whole, empty = no-op).

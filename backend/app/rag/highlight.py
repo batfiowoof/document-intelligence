@@ -125,6 +125,14 @@ def narrow_to_sentence(question: str, chunk: dict[str, Any]) -> None:
     (leaves chunk granularity) when there's no lexical overlap at all — so a
     citation never narrows to nothing.
     """
+    # A table chunk is a single synthetic rect over the whole table; its markdown
+    # rows don't map linearly onto that one rect, so narrowing (which x-interpolates
+    # a char range across a rect) would carve a meaningless sub-strip. Keep the
+    # whole-table highlight instead.
+    rects = chunk.get("bbox")
+    if rects and any(r.get("table") for r in rects):
+        return
+
     content: str = chunk["content"]
     q_words = _keywords(question)
     if not q_words:

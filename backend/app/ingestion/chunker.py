@@ -117,6 +117,8 @@ def _merge_spans_to_rects(spans: list[SpanBox]) -> list[dict[str, Any]]:
             r[2], r[3] = max(r[2], x1), max(r[3], y1)
             cur["cs"] = min(cur["cs"], s.char_start)
             cur["ce"] = max(cur["ce"], s.char_end)
+            if s.is_table:
+                cur["table"] = True
         else:
             if cur is not None:
                 rects.append(cur)
@@ -126,6 +128,9 @@ def _merge_spans_to_rects(spans: list[SpanBox]) -> list[dict[str, Any]]:
                 "cs": s.char_start,
                 "ce": s.char_end,
             }
+            # Only tables carry the flag, so non-table rects stay byte-identical.
+            if s.is_table:
+                cur["table"] = True
     if cur is not None:
         rects.append(cur)
     return rects

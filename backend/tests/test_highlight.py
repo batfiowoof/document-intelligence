@@ -131,6 +131,29 @@ def test_pdf_bullets_are_not_merged_into_one_sentence():
     assert len(chunk["bbox"]) == 1
 
 
+def test_table_chunk_is_not_narrowed():
+    # A table chunk is one synthetic rect flagged `table`; narrowing must be a no-op
+    # so the whole-table highlight survives (rows don't map linearly onto one rect).
+    md = "| Quarter | Revenue |\n| --- | --- |\n| Q1 | 100 |\n| Q2 | 200 |"
+    chunk = {
+        "content": md,
+        "char_start": 50,
+        "char_end": 50 + len(md),
+        "bbox": [
+            {"page": 1, "rect": [10.0, 20.0, 300.0, 120.0],
+             "cs": 50, "ce": 50 + len(md), "table": True}
+        ],
+    }
+    narrow_to_sentence("What was Q2 revenue?", chunk)
+
+    assert chunk["char_start"] == 50
+    assert chunk["char_end"] == 50 + len(md)
+    assert chunk["bbox"] == [
+        {"page": 1, "rect": [10.0, 20.0, 300.0, 120.0],
+         "cs": 50, "ce": 50 + len(md), "table": True}
+    ]
+
+
 def test_text_path_newlines_still_segment_per_line():
     # No bbox => text path => the wrap-softening must NOT run, so each newline-
     # delimited line stays its own segment (docx/md/csv behaviour is unchanged).

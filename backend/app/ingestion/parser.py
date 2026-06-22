@@ -31,6 +31,11 @@ class SpanBox:
     char_end: int
     page: int
     bbox: tuple[float, float, float, float]  # x0, y0, x1, y1
+    # True for the synthetic span covering a whole serialized table. Its char range
+    # is markdown rows that don't map linearly onto the single table rect, so the
+    # query-time narrowing (app/rag/highlight.py) skips table chunks and keeps the
+    # whole-table highlight.
+    is_table: bool = False
 
 
 @dataclass
@@ -133,7 +138,7 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
                             parts.append(md)
                             cursor += len(md)
                             spans.append(
-                                SpanBox(t_start, cursor, i, tuple(rect))
+                                SpanBox(t_start, cursor, i, tuple(rect), is_table=True)
                             )
                             atomic_ranges.append((t_start, cursor))
                             parts.append("\n")
