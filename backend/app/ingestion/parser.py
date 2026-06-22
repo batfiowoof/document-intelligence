@@ -116,10 +116,136 @@ def _parse_txt(data: bytes) -> ParsedDocument:
     return ParsedDocument(text=text, page_spans=[(1, 0, len(text))])
 
 
+def _single_page(text: str) -> ParsedDocument:
+    """A text-path document: one page over the whole text, no spans/bboxes."""
+    return ParsedDocument(text=text, page_spans=[(1, 0, len(text))])
+
+
+def _pages_to_doc(pages: list[str]) -> ParsedDocument:
+    """Join per-"page" text blocks (slides, sheets) into one buffer, tiling
+    `page_spans` contiguously over `[0, len(text))` so `page_for_offset` and the
+    chunker stay exact. Blank pages still get a (zero-width) span so page numbers
+    line up. No bboxes — these ride the text-highlight path."""
+    parts: list[str] = []
+    page_spans: list[tuple[int, int, int]] = []
+    cursor = 0
+    for i, block in enumerate(pages, start=1):
+        start = cursor
+        parts.append(block)
+        cursor += len(block)
+        # Separator between pages, folded into this page's span so the spans
+        # tile [0, len(text)) with no gaps (page_for_offset never falls through).
+        if i < len(pages):
+            parts.append("\n\n")
+            cursor += 2
+        page_spans.append((i, start, cursor))
+    if not page_spans:
+        page_spans = [(1, 0, 0)]
+    return ParsedDocument(text="".join(parts), page_spans=page_spans)
+
+
+def _parse_md(data: bytes) -> ParsedDocument:
+    # Markdown is stored as raw UTF-8 so char offsets map 1:1 to the rendered
+    # text-highlight view — do not strip syntax.
+    return _parse_txt(data)
+
+
+def _parse_html(data: bytes) -> ParsedDocument:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(data, "html.parser")
+    for tag in soup(["script", "style"]):
+        tag.decompose()
+    text = soup.get_text(separator="\n")
+    # Collapse the runs of blank lines BeautifulSoup leaves between block tags.
+    lines = [ln.strip() for ln in text.splitlines()]
+    text = "\n".join(ln for ln in lines if ln)
+    return _single_page(text)
+
+
+def _parse_pptx(data: bytes) -> ParsedDocument:
+    import io
+
+    from pptx import Presentation
+
+    prs = Presentation(io.BytesIO(data))
+    pages: list[str] = []
+    for slide in prs.slides:
+        lines: list[str] = []
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                for para in shape.text_frame.paragraphs:
+                    line = "".join(run.text for run in para.runs)
+                    if line.strip():
+                        lines.append(line)
+        pages.append("\n".join(lines))
+    return _pages_to_doc(pages)
+
+
+def _rows_to_markdown(rows: list[list[str]]) -> str:
+    """Render rows as a GitHub-flavored markdown table (first row = header)."""
+    rows = [r for r in rows if any(cell.strip() for cell in r)]
+    if not rows:
+        return ""
+    width = max(len(r) for r in rows)
+
+    def cell(v: str) -> str:
+        return v.replace("|", "\\|").replace("\n", " ").strip()
+
+    def row(r: list[str]) -> str:
+        padded = list(r) + [""] * (width - len(r))
+        return "| " + " | ".join(cell(c) for c in padded) + " |"
+
+    header = row(rows[0])
+    sep = "| " + " | ".join("---" for _ in range(width)) + " |"
+    body = [row(r) for r in rows[1:]]
+    return "\n".join([header, sep, *body])
+
+
+def _parse_csv(data: bytes) -> ParsedDocument:
+    import csv
+    import io
+
+    text = data.decode("utf-8-sig", errors="replace")
+    rows = [list(r) for r in csv.reader(io.StringIO(text))]
+    return _single_page(_rows_to_markdown(rows))
+
+
+def _parse_xlsx(data: bytes) -> ParsedDocument:
+    import io
+
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    pages: list[str] = []
+    for ws in wb.worksheets:
+        rows = [
+            ["" if c is None else str(c) for c in row]
+            for row in ws.iter_rows(values_only=True)
+        ]
+        table = _rows_to_markdown(rows)
+        pages.append(f"# {ws.title}\n\n{table}" if table else f"# {ws.title}")
+    wb.close()
+    return _pages_to_doc(pages)
+
+
 def parse_document(data: bytes, mime: str, filename: str) -> ParsedDocument:
+    # Dispatch by extension first (browser-supplied MIME is unreliable, and the
+    # `_parse_txt` fallback would silently turn a binary .pptx/.xlsx into garbage
+    # text), MIME second. Every binary type must match before the txt fallback.
     name = filename.lower()
     if mime == "application/pdf" or name.endswith(".pdf"):
         return _parse_pdf(data)
     if name.endswith(".docx") or "wordprocessingml" in mime:
         return _parse_docx(data)
+    if name.endswith(".pptx") or "presentationml" in mime:
+        return _parse_pptx(data)
+    if name.endswith(".xlsx") or "spreadsheetml" in mime:
+        return _parse_xlsx(data)
+    if name.endswith((".html", ".htm")) or mime == "text/html":
+        return _parse_html(data)
+    if name.endswith(".csv") or mime == "text/csv":
+        return _parse_csv(data)
+    if name.endswith((".md", ".markdown")):
+        return _parse_md(data)
     return _parse_txt(data)

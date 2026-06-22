@@ -251,11 +251,24 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   isn't split mid-row.
 
 ### B. Knowledge sources
-- **More file types.** `parser.py:parse_document` already dispatches by
-  mime/extension — add `_parse_pptx` (python-pptx), `_parse_html` (BeautifulSoup),
-  `_parse_md`, `_parse_csv/xlsx` (openpyxl → markdown table). Each returns a
-  `ParsedDocument` with `page_spans`; bbox stays PDF-only (text highlight path), so
-  no schema change. Update the Sidebar `ACCEPT`/`ALLOWED_EXT` allow-list.
+- **More file types — ✅ done (local).** `parser.py:parse_document` now also
+  handles `.pptx` (python-pptx), `.html`/`.htm` (BeautifulSoup), `.md`/`.markdown`
+  (raw UTF-8, syntax preserved so offsets map 1:1), `.csv` (stdlib `csv`) and
+  `.xlsx` (openpyxl) — the last two serialized to **markdown tables**. Each returns
+  a `ParsedDocument` with contiguous `page_spans` (pptx slide / xlsx sheet = a
+  page) and **empty** `spans`/`page_dims`, so all ride the existing text-highlight
+  path — **no schema change, no DocumentViewer change**. Dispatch is
+  **extension-first** (browser MIME is unreliable, and the `_parse_txt` fallback
+  would silently turn a binary `.pptx`/`.xlsx` into garbage): every binary type
+  matches before the txt fallback. Sidebar `ACCEPT`/`ALLOWED_EXT` + the i18n
+  copy (en/bg) updated. New deps pinned in `requirements.txt`. Tests:
+  `backend/tests/test_parser.py` (round-trip, `page_spans` tiling, binary
+  dispatch, empty-input guards). A doc that parses to no extractable text
+  (image-only pptx, script-only HTML, empty CSV) is marked `failed` with
+  "No extractable text found" by the existing pipeline 0-chunk guard — not stuck.
+  Accepted limitations: pptx extracts **text frames only** (tables/charts in
+  graphicFrame shapes are skipped); xlsx uses `data_only=True`, so a formula cell
+  with no Excel-cached value reads as blank.
 - **OCR for scanned PDFs** *(⚠ system dep: Tesseract)*. When a PDF page yields
   near-empty text, fall back to `page.get_textpage_ocr()`. Gate behind `OCR_ENABLED`;
   add Tesseract to the worker Dockerfile.
@@ -294,6 +307,6 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
 ### Recommended order
 1. ✅ Saved conversations — unblocks feedback + export.
 2. ✅ Answer feedback + doc summaries (Area C, ride on #1).
-3. Multi-line highlight merge + more file types (low-risk quality/coverage wins).
+3. ✅ More file types — Multi-line highlight merge still open (low-risk quality wins).
 4. Local reranker (after the VRAM decision) + OCR (after Tesseract is wired).
 5. Deploy + ops track.

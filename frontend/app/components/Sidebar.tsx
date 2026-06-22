@@ -53,8 +53,19 @@ interface SidebarProps {
   onSelectCollection: (id: string | null) => void;
 }
 
-const ACCEPT = ".pdf,.docx,.txt";
-const ALLOWED_EXT = ["pdf", "docx", "txt"];
+const ACCEPT = ".pdf,.docx,.pptx,.xlsx,.csv,.html,.htm,.md,.markdown,.txt";
+const ALLOWED_EXT = [
+  "pdf",
+  "docx",
+  "pptx",
+  "xlsx",
+  "csv",
+  "html",
+  "htm",
+  "md",
+  "markdown",
+  "txt",
+];
 const MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 
 function StatusLine({ doc }: { doc: DocumentItem }) {
