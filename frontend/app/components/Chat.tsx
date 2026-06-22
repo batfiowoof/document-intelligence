@@ -27,6 +27,7 @@ import {
 } from "@/app/lib/api";
 import type { Message } from "@/app/lib/useConversations";
 import { planCitations } from "@/app/lib/citations";
+import { tokenizeInline } from "@/app/lib/inlineMarkdown";
 import { Button } from "@/app/components/ui/Button";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { cn } from "@/app/components/ui/cn";
@@ -68,10 +69,37 @@ function AnswerText({
             </button>
           );
         }
-        return <Fragment key={i}>{part}</Fragment>;
+        // Plain text between markers: render light inline markdown (the model
+        // emits **bold** / *italic* / `code`). Citation splitting already ran, so
+        // this never sees a `[n]` marker.
+        return <Fragment key={i}>{renderInline(part, i)}</Fragment>;
       })}
     </>
   );
+}
+
+/** Render a text run's inline markdown (bold/italic/code) as React nodes. */
+function renderInline(text: string, keyBase: number) {
+  return tokenizeInline(text).map((tok, j) => {
+    const key = `${keyBase}-${j}`;
+    if (tok.type === "bold")
+      return (
+        <strong key={key} className="font-semibold">
+          {tok.value}
+        </strong>
+      );
+    if (tok.type === "italic") return <em key={key}>{tok.value}</em>;
+    if (tok.type === "code")
+      return (
+        <code
+          key={key}
+          className="rounded bg-surface-muted px-1 py-0.5 font-mono text-[0.85em]"
+        >
+          {tok.value}
+        </code>
+      );
+    return <Fragment key={key}>{tok.value}</Fragment>;
+  });
 }
 
 /** 👍/👎 controls under a completed assistant answer. `value` is the current vote

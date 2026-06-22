@@ -67,6 +67,12 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": False,
+            # Disable "thinking" for reasoning models (e.g. qwen3.x): we stream
+            # plain-text answers with inline [n] markers and never surface a
+            # chain-of-thought, so reasoning is pure latency — and on a small GPU
+            # with a modest num_ctx it can consume the whole budget before any
+            # answer is emitted. Harmless/ignored for non-thinking models.
+            "think": False,
             "options": options,
         }
         async with httpx.AsyncClient(timeout=None) as client:
@@ -87,6 +93,10 @@ class OllamaClient:
             "model": model,
             "messages": messages,
             "stream": True,
+            # See chat(): disable reasoning-model "thinking" so the answer (with its
+            # inline [n] markers) streams immediately instead of after a long, hidden
+            # CoT that can exhaust num_ctx. No-op for non-thinking models.
+            "think": False,
             "options": {
                 "temperature": temperature,
                 "num_ctx": settings.llm_num_ctx,
