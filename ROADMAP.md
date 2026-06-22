@@ -166,10 +166,10 @@ pointing at the overlap-tail copy.
   heading > sentence end > whitespace — so a bullet or paragraph is no longer cut
   across two chunks, removing most of the duplicate-passage problem that forced
   re-routing. Subsumes the mid-word fix above.
-- **Enable reranking by default / go local.** *(still open)* The Cohere reranker
-  (step 4) is done but opt-in and cloud. Reranking would have surfaced the
-  full-bullet chunk above the orphan tail here — consider a local cross-encoder to
-  keep the fully local promise while improving ordering.
+- **Enable reranking by default / go local — ✅ local backend shipped** (Section A).
+  `RERANK_BACKEND=local` runs a fully-local multilingual cross-encoder, so reranking
+  no longer requires a cloud key. Still off by default (deps are opt-in / CPU latency),
+  but it's now a one-knob-on path that keeps the fully-local promise.
 - **Multi-line highlight merge — ✅ done.** The query-time narrowing used to split a
   PDF sentence on every physical-line `\n`, so a wrapped sentence/bullet highlighted
   only its first visual line. Fixed in `app/rag/highlight.py` (the right layer — the
@@ -239,14 +239,19 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   would need a `user_id` column + policy refinement.
 
 ### A. Retrieval & answer quality
-- **Local cross-encoder reranker** *(⚠ VRAM)*. Add a `local` backend to
-  `app/rag/rerank.py` (e.g. `bge-reranker-v2-m3`) selected by
-  `RERANK_BACKEND=cohere|local`, keeping the graceful-fallback contract, so
-  reranking can be on by default without breaking the fully-local promise. Decide
-  the VRAM strategy up front: (a) load/unload per query (simplest, adds latency),
-  or (b) on-by-default only on ≥12 GB hardware via an env knob (mirrors `LLM_MODEL`).
-  Would have surfaced the full-bullet chunk over the orphan tail in the citation-bug
-  session (supersedes "Enable reranking by default / go local" above).
+- **Local cross-encoder reranker — ✅ done (local, opt-in by install).** A `local`
+  backend in `app/rag/rerank.py` selected by `RERANK_BACKEND=cohere|local` runs
+  `BAAI/bge-reranker-v2-m3` (multilingual — matches retrieval's Cyrillic support) via
+  sentence-transformers, keeping the graceful-fallback contract (missing dep / load /
+  inference error → vector order). **VRAM strategy: CPU by default** (`RERANK_DEVICE`),
+  so it never contends with the embedder/LLM on the 8 GB GPU — a few seconds/query,
+  but no load/unload dance. Deps are **not** in the base install (torch is ~2GB):
+  `pip install -r requirements-rerank.txt` then `RERANK_ENABLED=true RERANK_BACKEND=local`.
+  The cross-encoder runs in a worker thread (`asyncio.to_thread`) so it doesn't block
+  the event loop; the model is cached process-wide. Off by default; the cohere backend
+  is unchanged. Tests: `tests/test_rerank.py` (reorder + missing-dep fallback, no torch
+  needed). Would have surfaced the full-bullet chunk over the orphan tail in the
+  citation-bug session.
 - **Multi-line highlight merge — ✅ done** *(also tracked under "Smaller follow-ups")*.
   Fixed in `app/rag/highlight.py` (not the chunker/overlay — that was the wrong layer):
   wrap-`\n` are rejoined before segmentation so a wrapped sentence/bullet highlights in

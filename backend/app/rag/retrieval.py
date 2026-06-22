@@ -88,7 +88,11 @@ async def retrieve(
 
     # With reranking on, fetch a wider candidate set so the cross-encoder has more
     # to choose from, then keep the best `final_k`. Off (the default) is unchanged.
-    use_rerank = settings.rerank_enabled and settings.cohere_api_key
+    # The local backend needs no key; the cohere backend still does (an empty key
+    # would just fall back to vector order, so skip the wider fetch in that case).
+    use_rerank = settings.rerank_enabled and (
+        settings.rerank_backend == "local" or settings.cohere_api_key
+    )
     fetch_k = max(settings.rerank_candidates, final_k) if use_rerank else final_k
 
     vec_hits = await queries.search_chunks(

@@ -1,0 +1,15 @@
+# Optional deps for the LOCAL cross-encoder reranker (RERANK_BACKEND=local).
+#
+# Kept out of the base requirements.txt so the default install stays light and
+# httpx-only — torch alone is ~2GB. Install on top of requirements.txt only when
+# you want fully-local reranking:
+#
+#   pip install -r requirements.txt -r requirements-rerank.txt
+#
+# Then set (backend/.env):  RERANK_ENABLED=true  RERANK_BACKEND=local
+#
+# Without these installed, RERANK_BACKEND=local degrades gracefully to vector
+# order (app/rag/rerank.py catches the ImportError). The default model
+# (BAAI/bge-reranker-v2-m3) is multilingual to match retrieval's Cyrillic support
+# and downloads from Hugging Face on first use.
+sentence-transformers==3.3.1

@@ -71,16 +71,28 @@ class Settings(BaseSettings):
     # the `content_tsv` index (migration 0006_hybrid_search.sql).
     hybrid_search: bool = True
 
-    # Reranker (optional, cloud) — off by default so the stack stays fully local.
-    # When enabled (and a key is set), retrieval fetches a wider candidate set and
-    # reorders it with Cohere Rerank before keeping the top `top_k`. Any Cohere
-    # error falls back to vector order (see app/rag/rerank.py) — it never fails a
-    # query. `cohere_rerank_model` is configurable because model access varies by
-    # account tier.
+    # Reranker (optional) — off by default. When enabled, retrieval fetches a wider
+    # candidate set (`rerank_candidates`) and reorders it with a cross-encoder before
+    # keeping the top `top_k`. Any rerank error falls back to vector order (see
+    # app/rag/rerank.py) — it never fails a query.
+    #
+    # `rerank_backend` picks the implementation:
+    #   - `cohere` (default): Cohere Rerank over httpx — cloud, needs `cohere_api_key`.
+    #   - `local`: a local multilingual cross-encoder (`rerank_local_model`) via
+    #     sentence-transformers — fully local, no key. Its deps (torch) are NOT in the
+    #     base install; `pip install -r requirements-rerank.txt` first. A missing dep
+    #     degrades gracefully to vector order. Multilingual model (bge-reranker-v2-m3)
+    #     because retrieval supports Cyrillic/Bulgarian. CPU by default so it never
+    #     contends with the embedder/LLM for the 8 GB GPU (a few seconds/query).
     rerank_enabled: bool = False
+    rerank_backend: str = "cohere"  # cohere | local
+    rerank_candidates: int = 24
+    # Cohere backend
     cohere_api_key: str = ""
     cohere_rerank_model: str = "rerank-v4.0-pro"
-    rerank_candidates: int = 24
+    # Local backend
+    rerank_local_model: str = "BAAI/bge-reranker-v2-m3"
+    rerank_device: str = "cpu"  # cpu | cuda
 
     # Storage
     # `local` keeps Phase 1 on-disk behaviour (and the plain-pgvector
