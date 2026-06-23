@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Document Intelligence — Frontend
 
-## Getting Started
+The web client for [Document Intelligence](../README.md): a Next.js (App Router)
+app for uploading documents, asking questions over an SSE chat, and viewing
+answers with **clickable citations** that highlight the exact source passage.
 
-First, run the development server:
+See the [root README](../README.md) for the full-stack overview and
+[CLAUDE.md](../CLAUDE.md) for architecture and the design-system conventions.
+
+## Stack
+
+- **Next.js 16** (App Router) + **React 19**
+- **Tailwind v4** with semantic design tokens (light/dark, class-based)
+- **Zustand** for conversation/UI state
+- **react-pdf** for the PDF viewer + bbox highlight overlay
+- **framer-motion** (≤300ms, reduced-motion aware), **lucide-react** icons
+- **next-intl** for i18n
+
+## Development
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # → http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The client talks to the backend API at `NEXT_PUBLIC_API_URL` (default
+`http://localhost:8000`). With auth enabled it also reads
+`NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` /
+`NEXT_PUBLIC_AUTH_REQUIRED`. In Docker these are **build args** baked into the
+client bundle, so they must be browser-facing URLs.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Run the backend, worker, Redis, and database alongside it — see the
+[root README](../README.md#quick-start-local-no-auth).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Scripts
 
-## Learn More
+```bash
+npm run dev      # dev server
+npm run build    # production build (output: "standalone")
+npm run start    # serve the production build
+npm run lint     # eslint
+npm test         # vitest
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Key files
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `app/page.tsx` — responsive 3-pane shell (sidebar | chat | viewer)
+- `app/components/{Sidebar,Chat,DocumentViewer}.tsx` — the three panes
+- `app/components/PdfView.tsx` — react-pdf viewer + bbox highlight overlay
+- `app/components/{AuthProvider,AuthGate}.tsx` — session context + login gate
+- `app/components/ui/` — primitives (Button, Toast, Skeleton, Spinner, …)
+- `app/lib/supabase.ts` — browser Auth client + `authHeaders()`
+- `app/globals.css` — design tokens, class-based dark mode, keyframes
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Conventions
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+This is a customized Next.js setup — **APIs and conventions may differ from
+upstream**; consult `node_modules/next/dist/docs/` before writing code. For UI
+work, follow the design-system rules in [CLAUDE.md](../CLAUDE.md): semantic color
+tokens (no hardcoded `neutral-*`/`blue-*`), the in-house primitives, and
+accessibility (focus-visible rings, `aria-label`s, `aria-live` streaming region).
