@@ -1,0 +1,129 @@
+# Document Intelligence — AUTH-ON overlay for the all-in-one stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.auth.yml up --build
+#
+# Turns the login-free compose stack into a login-required one WITHOUT the
+# Supabase CLI or dev-up.ps1: it adds a containerized GoTrue (Supabase Auth) that
+# issues HS256 tokens, which the backend already verifies against a shared secret
+# (app/core/auth.py's HS256 branch — no JWKS needed). The only moving parts:
+#
+#   db-init-roles  one-shot: creates the roles + `auth` schema GoTrue expects.
+#   gotrue         Supabase Auth; connects as supabase_auth_admin, runs its own
+#                  migrations to create auth.users, and mints user JWTs (HS256).
+#   auth-init      one-shot: once auth.users exists, attaches the signup trigger
+#                  (0003) + applies the team migrations (0010–0012), idempotently.
+#   auth-proxy     nginx gateway on :54321 so the browser's supabase-js
+#                  (`/auth/v1/...`) reaches GoTrue (Kong's job in full Supabase).
+#
+# It also flips backend/worker to AUTH_REQUIRED=true with the shared JWT secret,
+# and rebuilds the frontend with the Supabase env baked in (so `--build` is
+# required the first time). Email signups auto-confirm locally.
+#
+# Tradeoff vs ./dev-up.ps1: this uses HS256, whereas the CLI path uses ES256/JWKS
+# (prod's signing). For local team/invite testing HS256 is fine; use dev-up.ps1
+# when you want to mirror prod token signing exactly.
+#
+# NOTE: start from a fresh DB volume the first time (`docker compose down -v`) so
+# initdb applies all migrations; auth-init re-applies the auth/team ones anyway.
+
+x-jwt-secret: &jwt-secret ${AUTH_JWT_SECRET:-super-secret-jwt-token-with-at-least-32-characters-long}
+
+services:
+  # One-shot: roles + auth schema GoTrue needs (runs before GoTrue).
+  db-init-roles:
+    image: postgres:16-alpine
+    command: >-
+      sh -c "until pg_isready -h db -U postgres; do sleep 1; done;
+             psql 'postgres://postgres:postgres@db:5432/postgres' -v ON_ERROR_STOP=1 -f /init/roles.sql"
+    volumes:
+      - ./docker/auth/roles.sql:/init/roles.sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  gotrue:
+    image: supabase/gotrue:v2.151.0 # bump if this tag fails to pull
+    depends_on:
+      db-init-roles:
+        condition: service_completed_successfully
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      PORT: "9999"
+      API_EXTERNAL_URL: http://localhost:54321
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:root@db:5432/postgres
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_URI_ALLOW_LIST: "http://localhost:3000,http://localhost:3000/*"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_SECRET: *jwt-secret
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true" # no SMTP needed locally
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_LOG_LEVEL: info
+    restart: unless-stopped
+
+  # One-shot: attach the signup trigger + team migrations once GoTrue has migrated.
+  auth-init:
+    image: postgres:16-alpine
+    command: ["sh", "/init/init.sh"]
+    volumes:
+      - ./docker/auth/init.sh:/init/init.sh:ro
+      - ./supabase/migrations:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      gotrue:
+        condition: service_started
+    restart: "no"
+
+  # Browser gateway: maps :54321 /auth/v1/* -> gotrue (supabase-js expects this).
+  auth-proxy:
+    image: nginx:alpine
+    volumes:
+      - ./docker/auth/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "54321:54321"
+    depends_on:
+      gotrue:
+        condition: service_started
+    restart: unless-stopped
+
+  backend:
+    environment:
+      AUTH_REQUIRED: "true"
+      SUPABASE_JWT_SECRET: *jwt-secret
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth-init:
+        condition: service_completed_successfully
+
+  worker:
+    environment:
+      AUTH_REQUIRED: "true"
+      SUPABASE_JWT_SECRET: *jwt-secret
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth-init:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://localhost:54321}
+        # Not validated without Kong — any non-empty value works. Default is the
+        # well-known Supabase demo anon key (a JWT for the demo secret above).
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${AUTH_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0}
+        NEXT_PUBLIC_AUTH_REQUIRED: "true"

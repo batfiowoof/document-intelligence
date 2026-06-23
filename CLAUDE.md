@@ -201,6 +201,31 @@ ollama serve                 # host, GPU — with bge-m3 + qwen2.5:3b pulled
 - Sign up (email auto-confirmed locally) → the trigger creates a personal org and
   stamps `org_id` into the JWT → every request is org-scoped by RLS.
 
+### Auth on without the CLI/script (compose-only)
+
+`docker-compose.auth.yml` is an overlay that adds auth to the plain compose stack
+**without** the Supabase CLI or `dev-up.ps1` — useful for testing team/invite flows
+with a single `docker compose` command:
+
+```powershell
+ollama serve
+docker compose down -v                                            # fresh DB volume (first time)
+docker compose -f docker-compose.yml -f docker-compose.auth.yml up --build
+# ... work at http://localhost:3000 (login required) ...
+```
+
+- Adds a containerized **GoTrue** issuing **HS256** tokens (verified by the
+  backend's HS256 branch against a shared `SUPABASE_JWT_SECRET` — no JWKS), an
+  **nginx** gateway on `:54321` mapping `/auth/v1/*` → GoTrue (Kong's job in full
+  Supabase), and two one-shots: `db-init-roles` (creates the roles + `auth` schema
+  GoTrue needs) and `auth-init` (attaches the signup trigger + applies the team
+  migrations `0010–0012` once `auth.users` exists). Support files live in
+  `docker/auth/`.
+- Shared secret + demo anon key default to the well-known Supabase local values;
+  override with `AUTH_JWT_SECRET` / `AUTH_ANON_KEY` in a root `.env`.
+- **Tradeoff vs `dev-up.ps1`:** HS256 here vs **ES256/JWKS** (the prod signing
+  path) there. Use this for convenience; use `dev-up.ps1` to mirror prod signing.
+
 ## Phase 1 (current) vs Phase 2
 
 - **Phase 1 (built):** local-disk file storage, dev-org fallback auth, char-range
