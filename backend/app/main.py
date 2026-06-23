@@ -6,7 +6,7 @@ from arq import create_pool
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import collections, conversations, documents, query
+from app.api import collections, conversations, documents, invites, members, orgs, query
 from app.db.database import close_pool, get_pool
 from app.worker import redis_settings
 
@@ -35,6 +35,9 @@ app.include_router(documents.router)
 app.include_router(collections.router)
 app.include_router(conversations.router)
 app.include_router(query.router)
+app.include_router(members.router)
+app.include_router(invites.router)
+app.include_router(orgs.router)
 
 
 @app.get("/health")

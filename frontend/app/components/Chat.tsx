@@ -6,11 +6,16 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Check,
   ChevronDown,
+  Copy,
+  Download,
   Files,
   MessagesSquare,
   Minus,
+  Printer,
   RotateCw,
   Send,
+  Share,
+  Share2,
   Square,
   ThumbsDown,
   ThumbsUp,
@@ -33,6 +38,16 @@ import {
 import { useUIStore } from "@/app/lib/stores/uiStore";
 import { planCitations } from "@/app/lib/citations";
 import { tokenizeInline } from "@/app/lib/inlineMarkdown";
+import {
+  buildMarkdown,
+  canShare,
+  copyMarkdown,
+  downloadMarkdown,
+  exportFilename,
+  shareAnswer,
+  type ExportPayload,
+} from "@/app/lib/exportAnswer";
+import { PrintAnswer } from "@/app/components/PrintAnswer";
 import { Button } from "@/app/components/ui/Button";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { cn } from "@/app/components/ui/cn";
@@ -118,7 +133,7 @@ function FeedbackButtons({
 }) {
   const t = useTranslations("chat");
   return (
-    <div className="mt-1.5 flex items-center gap-0.5">
+    <div className="flex items-center gap-0.5">
       <IconButton
         label={t("feedbackGood")}
         aria-pressed={value === 1}
@@ -147,6 +162,132 @@ function FeedbackButtons({
           aria-hidden
         />
       </IconButton>
+    </div>
+  );
+}
+
+/**
+ * Export menu under a completed answer: copy/download Markdown, print-to-PDF, or
+ * Web Share. Mirrors the ScopePicker popover (outside-click + Escape + motion).
+ * `onPrint` hands the payload up so Chat can mount <PrintAnswer> and call
+ * window.print(); the Markdown actions reuse `buildMarkdown` (which runs
+ * planCitations, so exported numbering matches the on-screen chips).
+ */
+function ExportMenu({
+  question,
+  answer,
+  citations,
+  onPrint,
+}: {
+  question: string;
+  answer: string;
+  citations: Citation[];
+  onPrint: (payload: ExportPayload) => void;
+}) {
+  const t = useTranslations("chat");
+  const reduceMotion = useReducedMotion();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const payload: ExportPayload = { question, answer, citations };
+
+  async function onCopy() {
+    setOpen(false);
+    try {
+      await copyMarkdown(buildMarkdown(payload));
+      toast({ message: t("exportCopied"), variant: "success" });
+    } catch {
+      toast({ message: t("exportCopyError"), variant: "error" });
+    }
+  }
+
+  function onDownload() {
+    setOpen(false);
+    try {
+      downloadMarkdown(exportFilename(question), buildMarkdown(payload));
+    } catch {
+      toast({ message: t("exportError"), variant: "error" });
+    }
+  }
+
+  function onPrintClick() {
+    setOpen(false);
+    onPrint(payload);
+  }
+
+  async function onShare() {
+    setOpen(false);
+    try {
+      await shareAnswer(question || t("exportMenuTitle"), buildMarkdown(payload));
+    } catch (e) {
+      // A user-cancelled share rejects with AbortError — not an error to surface.
+      if ((e as DOMException)?.name !== "AbortError")
+        toast({ message: t("exportError"), variant: "error" });
+    }
+  }
+
+  const items = [
+    { key: "copy", icon: Copy, label: t("exportCopy"), onClick: onCopy },
+    { key: "download", icon: Download, label: t("exportDownload"), onClick: onDownload },
+    { key: "print", icon: Printer, label: t("exportPrint"), onClick: onPrintClick },
+    ...(canShare()
+      ? [{ key: "share", icon: Share2, label: t("exportShare"), onClick: onShare }]
+      : []),
+  ];
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <IconButton
+        label={t("exportAria")}
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="h-7 w-7"
+      >
+        <Share className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+      </IconButton>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="menu"
+            aria-label={t("exportMenuTitle")}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.15, ease: "easeOut" }}
+            className="absolute left-0 top-full z-50 mt-1 w-48 overflow-hidden rounded-xl border border-border bg-surface py-1 shadow-xl"
+          >
+            {items.map(({ key, icon: Icon, label, onClick }) => (
+              <button
+                key={key}
+                type="button"
+                role="menuitem"
+                onClick={onClick}
+                className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm text-foreground hover:bg-surface-muted focus-visible:bg-surface-muted focus-visible:outline-none"
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -415,6 +556,9 @@ export function Chat() {
 
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  // The answer currently being printed: set it, let <PrintAnswer> paint, then
+  // open the browser print dialog (Save as PDF). Cleared once printing returns.
+  const [printPayload, setPrintPayload] = useState<ExportPayload | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastQuestionRef = useRef("");
   // History sent with the in-flight question — captured at send time and reused on
@@ -430,6 +574,17 @@ export function Chat() {
   useEffect(() => {
     return () => abortRef.current?.abort();
   }, []);
+
+  // Open the print dialog once <PrintAnswer> has painted, then clear so the
+  // hidden container leaves the DOM.
+  useEffect(() => {
+    if (!printPayload) return;
+    const id = requestAnimationFrame(() => {
+      window.print();
+      setPrintPayload(null);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [printPayload]);
 
   // Auto-grow the input up to ~5 lines, then scroll internally.
   useEffect(() => {
@@ -651,13 +806,21 @@ export function Chat() {
                   {t("thinking")}
                 </span>
               )}
-              {/* Rate a completed, persisted answer. Hidden while it's still
-                  streaming and for errored/unsaved turns. */}
+              {/* Rate / export a completed, persisted answer. Hidden while it's
+                  still streaming and for errored/unsaved turns. */}
               {m.content && !m.error && m.ordinal != null && !(isLast && busy) && (
-                <FeedbackButtons
-                  value={m.feedback}
-                  onVote={(choice) => vote(m.ordinal!, m.feedback, choice)}
-                />
+                <div className="mt-1.5 flex items-center gap-1">
+                  <FeedbackButtons
+                    value={m.feedback}
+                    onVote={(choice) => vote(m.ordinal!, m.feedback, choice)}
+                  />
+                  <ExportMenu
+                    question={messages[i - 1]?.content ?? ""}
+                    answer={m.content}
+                    citations={m.citations ?? []}
+                    onPrint={setPrintPayload}
+                  />
+                </div>
               )}
             </motion.div>
           );
@@ -704,6 +867,15 @@ export function Chat() {
           )}
         </div>
       </div>
+
+      {/* Hidden on screen; rendered only while printing one answer to PDF. */}
+      {printPayload && (
+        <PrintAnswer
+          question={printPayload.question}
+          answer={printPayload.answer}
+          citations={printPayload.citations}
+        />
+      )}
     </div>
   );
 }

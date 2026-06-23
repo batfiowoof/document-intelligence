@@ -25,11 +25,13 @@ import {
   uploadDocument,
   type Collection,
   type DocumentItem,
+  type Visibility,
 } from "@/app/lib/api";
 import { useConversationStore } from "@/app/lib/stores/conversationStore";
 import { useUIStore } from "@/app/lib/stores/uiStore";
 import { ThemeToggle } from "@/app/components/ThemeToggle";
 import { LanguageToggle } from "@/app/components/LanguageToggle";
+import { TeamPanel } from "@/app/components/TeamPanel";
 import { useAuth } from "@/app/components/AuthProvider";
 import { Skeleton } from "@/app/components/ui/Skeleton";
 import { useToast } from "@/app/components/ui/Toast";
@@ -130,6 +132,7 @@ export function Sidebar() {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [newVisibility, setNewVisibility] = useState<Visibility>("shared");
   const [loaded, setLoaded] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -182,10 +185,11 @@ export function Sidebar() {
     const name = newName.trim();
     if (!name) return;
     try {
-      const created = await createCollection(name);
+      const created = await createCollection(name, newVisibility);
       await refreshCollections();
       onSelectCollection(created.id);
       setNewName("");
+      setNewVisibility("shared");
       setCreating(false);
     } catch {
       toast({ message: t("toast.createCollectionFailed"), variant: "error" });
@@ -400,39 +404,67 @@ export function Sidebar() {
 
           {/* Collection selector — scopes uploads, the list, and queries. */}
           {creating ? (
-            <div className="mb-2 flex items-center gap-1.5">
-              <input
-                autoFocus
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") submitCollection();
-                  if (e.key === "Escape") {
+            <div className="mb-2 space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <input
+                  autoFocus
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") submitCollection();
+                    if (e.key === "Escape") {
+                      setCreating(false);
+                      setNewName("");
+                    }
+                  }}
+                  placeholder={t("collectionName")}
+                  className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                />
+                <button
+                  type="button"
+                  onClick={submitCollection}
+                  className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {t("add")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setCreating(false);
                     setNewName("");
-                  }
-                }}
-                placeholder={t("collectionName")}
-                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              />
-              <button
-                type="button"
-                onClick={submitCollection}
-                className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  }}
+                  aria-label={t("cancelNewCollection")}
+                  className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+              {/* Shared = visible to the whole org; Private = only the creator. */}
+              <div
+                role="radiogroup"
+                aria-label={t("collectionVisibilityAria")}
+                className="flex items-center gap-1"
               >
-                {t("add")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCreating(false);
-                  setNewName("");
-                }}
-                aria-label={t("cancelNewCollection")}
-                className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
+                {(["shared", "private"] as Visibility[]).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={newVisibility === v}
+                    onClick={() => setNewVisibility(v)}
+                    className={cn(
+                      "rounded-md px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                      newVisibility === v
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:bg-surface-muted",
+                    )}
+                  >
+                    {v === "shared"
+                      ? t("newCollectionShared")
+                      : t("newCollectionPrivate")}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <div className="mb-2 flex items-center gap-1.5">
@@ -586,21 +618,27 @@ export function Sidebar() {
 
       {/* Account — only when signed in (auth enabled). */}
       {user && (
-        <div className="flex items-center gap-2 border-t border-border px-3 py-2">
-          <span
-            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-            title={user.email ?? undefined}
-          >
-            {user.email}
-          </span>
-          <button
-            type="button"
-            onClick={() => signOut()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden />
-            {t("signOut")}
-          </button>
+        <div className="border-t border-border">
+          {/* Org switcher + team management. */}
+          <div className="px-3 py-2">
+            <TeamPanel />
+          </div>
+          <div className="flex items-center gap-2 border-t border-border px-3 py-2">
+            <span
+              className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+              title={user.email ?? undefined}
+            >
+              {user.email}
+            </span>
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden />
+              {t("signOut")}
+            </button>
+          </div>
         </div>
       )}
     </div>

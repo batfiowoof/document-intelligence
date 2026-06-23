@@ -12,6 +12,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase";
 import { resetConversationStore } from "@/app/lib/stores/conversationStore";
 import { resetUIStore } from "@/app/lib/stores/uiStore";
+import { resetOrgStore } from "@/app/lib/stores/orgStore";
 
 interface AuthValue {
   session: Session | null;
@@ -50,6 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (prevUserId.current !== undefined && prevUserId.current !== uid) {
         resetConversationStore();
         resetUIStore();
+        resetOrgStore();
       }
       prevUserId.current = uid;
       setSession(next);

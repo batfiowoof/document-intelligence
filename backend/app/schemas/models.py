@@ -7,6 +7,25 @@ from pydantic import BaseModel
 
 class CollectionCreate(BaseModel):
     name: str
+    # A private collection (and its documents) is visible only to its creator;
+    # shared collections are visible to the whole org.
+    visibility: Literal["private", "shared"] = "shared"
+
+
+Role = Literal["owner", "member", "viewer"]
+
+
+class RoleUpdate(BaseModel):
+    role: Role
+
+
+class InviteCreate(BaseModel):
+    email: str
+    role: Role = "member"
+
+
+class InviteAccept(BaseModel):
+    token: str
 
 
 class ConversationRename(BaseModel):

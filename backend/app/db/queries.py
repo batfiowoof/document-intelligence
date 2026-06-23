@@ -11,32 +11,164 @@ from typing import Any
 
 import numpy as np
 
-from app.db.database import org_connection
+from app.db.database import org_connection, plain_connection
+
+# A document is visible to the acting user when it has no collection (org-shared)
+# or its collection is visible under the refined collections RLS policy (shared, or
+# private-and-owned-by-the-user). The EXISTS reuses that policy as the single source
+# of truth, so private-collection documents drop out of lists/retrieval/file reads
+# for everyone but the owner. Requires the query to alias documents as `d`.
+_DOC_VISIBLE = (
+    "(d.collection_id IS NULL OR EXISTS "
+    "(SELECT 1 FROM collections col WHERE col.id = d.collection_id))"
+)
 
 
 # ---------- Collections ----------
-async def create_collection(org_id: str, name: str) -> dict[str, Any]:
+async def create_collection(
+    org_id: str,
+    name: str,
+    visibility: str = "shared",
+    owner_id: str | None = None,
+) -> dict[str, Any]:
     async with org_connection(org_id) as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO collections (id, org_id, name)
-            VALUES ($1, $2, $3)
-            RETURNING id, org_id, name, created_at
+            INSERT INTO collections (id, org_id, name, visibility, owner_id)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, org_id, name, visibility, owner_id, created_at
             """,
             uuid.uuid4(),
             org_id,
             name,
+            visibility,
+            owner_id,
         )
     return dict(row)
 
 
 async def list_collections(org_id: str) -> list[dict[str, Any]]:
+    # RLS already hides private collections the caller doesn't own.
     async with org_connection(org_id) as conn:
         rows = await conn.fetch(
-            "SELECT id, org_id, name, created_at FROM collections WHERE org_id = $1 ORDER BY created_at DESC",
+            """
+            SELECT id, org_id, name, visibility, owner_id, created_at
+            FROM collections WHERE org_id = $1 ORDER BY created_at DESC
+            """,
             org_id,
         )
     return [dict(r) for r in rows]
+
+
+# ---------- Members / orgs / invites ----------
+async def user_role(user_id: str, org_id: str) -> str | None:
+    """The caller's role in an org, or None if not a member. SECURITY DEFINER
+    lookup (no org GUC needed) used by auth to verify a client-selected org."""
+    async with plain_connection() as conn:
+        return await conn.fetchval(
+            "SELECT public.user_role($1, $2)", user_id, org_id
+        )
+
+
+async def list_user_orgs(user_id: str) -> list[dict[str, Any]]:
+    """Every org the user belongs to (for the org switcher), via DEFINER fn."""
+    async with plain_connection() as conn:
+        rows = await conn.fetch("SELECT * FROM public.list_user_orgs($1)", user_id)
+    return [dict(r) for r in rows]
+
+
+async def accept_invite(token: str, user_id: str) -> dict[str, Any] | None:
+    """Accept a pending invite (adds membership). Returns the joined org
+    (id, name, role) or None for an unknown/revoked/already-accepted token."""
+    async with plain_connection() as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM public.accept_invite($1, $2)", token, user_id
+        )
+    return dict(row) if row else None
+
+
+async def list_members(org_id: str) -> list[dict[str, Any]]:
+    async with org_connection(org_id) as conn:
+        rows = await conn.fetch(
+            "SELECT user_id, role FROM org_members WHERE org_id = $1 ORDER BY role",
+            org_id,
+        )
+    return [dict(r) for r in rows]
+
+
+async def count_owners(org_id: str) -> int:
+    async with org_connection(org_id) as conn:
+        return await conn.fetchval(
+            "SELECT count(*) FROM org_members WHERE org_id = $1 AND role = 'owner'",
+            org_id,
+        )
+
+
+async def set_member_role(org_id: str, user_id: str, role: str) -> bool:
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            "UPDATE org_members SET role = $3 WHERE org_id = $1 AND user_id = $2 RETURNING user_id",
+            org_id,
+            user_id,
+            role,
+        )
+    return row is not None
+
+
+async def remove_member(org_id: str, user_id: str) -> bool:
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            "DELETE FROM org_members WHERE org_id = $1 AND user_id = $2 RETURNING user_id",
+            org_id,
+            user_id,
+        )
+    return row is not None
+
+
+async def list_invites(org_id: str) -> list[dict[str, Any]]:
+    async with org_connection(org_id) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, email, role, token, status, created_at
+            FROM invitations WHERE org_id = $1 AND status = 'pending'
+            ORDER BY created_at DESC
+            """,
+            org_id,
+        )
+    return [dict(r) for r in rows]
+
+
+async def create_invite(
+    org_id: str, email: str, role: str, invited_by: str, token: str
+) -> dict[str, Any]:
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO invitations (org_id, email, role, token, invited_by)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, email, role, token, status, created_at
+            """,
+            org_id,
+            email,
+            role,
+            token,
+            invited_by,
+        )
+    return dict(row)
+
+
+async def revoke_invite(org_id: str, invite_id: str) -> bool:
+    async with org_connection(org_id) as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE invitations SET status = 'revoked'
+            WHERE org_id = $1 AND id = $2 AND status = 'pending'
+            RETURNING id
+            """,
+            org_id,
+            invite_id,
+        )
+    return row is not None
 
 
 # ---------- Conversations ----------
@@ -265,12 +397,13 @@ async def create_document(
     filename: str,
     storage_path: str,
     mime: str,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     async with org_connection(org_id) as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO documents (id, org_id, collection_id, filename, storage_path, mime, status)
-            VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+            INSERT INTO documents (id, org_id, collection_id, filename, storage_path, mime, status, owner_id)
+            VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)
             RETURNING id, org_id, collection_id, filename, status, page_count, created_at
             """,
             uuid.uuid4(),
@@ -279,16 +412,20 @@ async def create_document(
             filename,
             storage_path,
             mime,
+            owner_id,
         )
     return dict(row)
 
 
 async def list_documents(org_id: str) -> list[dict[str, Any]]:
+    # Hide documents in private collections the caller can't see (see _DOC_VISIBLE).
     async with org_connection(org_id) as conn:
         rows = await conn.fetch(
-            """
-            SELECT id, collection_id, filename, status, page_count, progress, error, created_at
-            FROM documents WHERE org_id = $1 ORDER BY created_at DESC
+            f"""
+            SELECT d.id, d.collection_id, d.filename, d.status, d.page_count,
+                   d.progress, d.error, d.created_at
+            FROM documents d WHERE d.org_id = $1 AND {_DOC_VISIBLE}
+            ORDER BY d.created_at DESC
             """,
             org_id,
         )
@@ -298,11 +435,11 @@ async def list_documents(org_id: str) -> list[dict[str, Any]]:
 async def get_document(org_id: str, document_id: str) -> dict[str, Any] | None:
     async with org_connection(org_id) as conn:
         row = await conn.fetchrow(
-            """
-            SELECT id, collection_id, filename, mime, status, page_count, progress,
-                   error, extracted_text, page_dims, summary, suggested_questions,
-                   storage_path, created_at
-            FROM documents WHERE org_id = $1 AND id = $2
+            f"""
+            SELECT d.id, d.collection_id, d.filename, d.mime, d.status, d.page_count,
+                   d.progress, d.error, d.extracted_text, d.page_dims, d.summary,
+                   d.suggested_questions, d.storage_path, d.created_at
+            FROM documents d WHERE d.org_id = $1 AND d.id = $2 AND {_DOC_VISIBLE}
             """,
             org_id,
             document_id,
@@ -481,13 +618,13 @@ async def search_chunks(
     async with org_connection(org_id) as conn:
         if document_ids is not None:
             rows = await conn.fetch(
-                """
+                f"""
                 SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
                        c.content, c.bbox, d.filename,
                        1 - (c.embedding <=> $2) AS score
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE c.org_id = $1 AND c.document_id = ANY($4::uuid[])
+                WHERE c.org_id = $1 AND c.document_id = ANY($4::uuid[]) AND {_DOC_VISIBLE}
                 ORDER BY c.embedding <=> $2
                 LIMIT $3
                 """,
@@ -498,13 +635,13 @@ async def search_chunks(
             )
         elif collection_id:
             rows = await conn.fetch(
-                """
+                f"""
                 SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
                        c.content, c.bbox, d.filename,
                        1 - (c.embedding <=> $2) AS score
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE c.org_id = $1 AND d.collection_id = $4
+                WHERE c.org_id = $1 AND d.collection_id = $4 AND {_DOC_VISIBLE}
                 ORDER BY c.embedding <=> $2
                 LIMIT $3
                 """,
@@ -515,13 +652,13 @@ async def search_chunks(
             )
         else:
             rows = await conn.fetch(
-                """
+                f"""
                 SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
                        c.content, c.bbox, d.filename,
                        1 - (c.embedding <=> $2) AS score
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE c.org_id = $1
+                WHERE c.org_id = $1 AND {_DOC_VISIBLE}
                 ORDER BY c.embedding <=> $2
                 LIMIT $3
                 """,
@@ -576,7 +713,7 @@ async def search_chunks_keyword(
         FROM chunks c
         JOIN documents d ON d.id = c.document_id,
              to_tsquery('simple', $2) AS q
-        WHERE c.org_id = $1 {scope} AND c.content_tsv @@ q
+        WHERE c.org_id = $1 {scope} AND {_DOC_VISIBLE} AND c.content_tsv @@ q
         ORDER BY score DESC
         LIMIT ${len(params)}
     """
@@ -597,12 +734,12 @@ async def get_chunk(org_id: str, chunk_id: str) -> dict[str, Any] | None:
     highlight refine to re-narrow against the answer sentence."""
     async with org_connection(org_id) as conn:
         row = await conn.fetchrow(
-            """
+            f"""
             SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
                    c.content, c.bbox, d.filename
             FROM chunks c
             JOIN documents d ON d.id = c.document_id
-            WHERE c.org_id = $1 AND c.id = $2
+            WHERE c.org_id = $1 AND c.id = $2 AND {_DOC_VISIBLE}
             """,
             org_id,
             chunk_id,

@@ -1,7 +1,22 @@
 import { authHeaders } from "./supabase";
+import { useOrgStore } from "./stores/orgStore";
 
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+/** Headers for an authed API call: bearer token + the active org (X-Org-Id), which
+ *  lets a multi-org user act in a selected org. The backend verifies membership
+ *  before trusting it, so an unknown/forged org id is rejected (403), not honored. */
+async function authedHeaders(
+  extra: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const orgId = useOrgStore.getState().activeOrgId;
+  return {
+    ...(await authHeaders()),
+    ...(orgId ? { "X-Org-Id": orgId } : {}),
+    ...extra,
+  };
+}
 
 export interface DocumentItem {
   id: string;
@@ -53,7 +68,7 @@ export interface Citation {
 export async function listDocuments(): Promise<DocumentItem[]> {
   const res = await fetch(`${API_URL}/documents`, {
     cache: "no-store",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to list documents");
   return res.json();
@@ -62,7 +77,7 @@ export async function listDocuments(): Promise<DocumentItem[]> {
 export async function getDocument(id: string): Promise<DocumentDetail> {
   const res = await fetch(`${API_URL}/documents/${id}`, {
     cache: "no-store",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to load document");
   return res.json();
@@ -76,7 +91,7 @@ export async function getDocument(id: string): Promise<DocumentDetail> {
 export async function getDocumentFileUrl(id: string): Promise<string> {
   const res = await fetch(`${API_URL}/documents/${id}/file`, {
     cache: "no-store",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to load document file");
   const blob = await res.blob();
@@ -93,7 +108,7 @@ export async function uploadDocument(
   const res = await fetch(`${API_URL}/documents`, {
     method: "POST",
     // No explicit Content-Type: the browser sets the multipart boundary itself.
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
     body: form,
   });
   if (!res.ok) throw new Error("Upload failed");
@@ -104,7 +119,7 @@ export async function uploadDocument(
 export async function deleteDocument(id: string): Promise<void> {
   const res = await fetch(`${API_URL}/documents/${id}`, {
     method: "DELETE",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Delete failed");
 }
@@ -113,33 +128,144 @@ export async function deleteDocument(id: string): Promise<void> {
 export async function retryDocument(id: string): Promise<void> {
   const res = await fetch(`${API_URL}/documents/${id}/retry`, {
     method: "POST",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Retry failed");
 }
 
+export type Visibility = "private" | "shared";
+
 export interface Collection {
   id: string;
   name: string;
+  /** Private collections (and their documents) are visible only to their owner. */
+  visibility?: Visibility;
+  owner_id?: string | null;
   created_at: string;
 }
 
 export async function listCollections(): Promise<Collection[]> {
   const res = await fetch(`${API_URL}/collections`, {
     cache: "no-store",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to list collections");
   return res.json();
 }
 
-export async function createCollection(name: string): Promise<Collection> {
+export async function createCollection(
+  name: string,
+  visibility: Visibility = "shared",
+): Promise<Collection> {
   const res = await fetch(`${API_URL}/collections`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-    body: JSON.stringify({ name }),
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ name, visibility }),
   });
   if (!res.ok) throw new Error("Failed to create collection");
+  return res.json();
+}
+
+// ---------- Team management (orgs / members / invites) ----------
+
+export type Role = "owner" | "member" | "viewer";
+
+export interface OrgSummary {
+  org_id: string;
+  name: string;
+  role: Role;
+}
+
+export interface Member {
+  user_id: string;
+  role: Role;
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  role: Role;
+  token: string;
+  status: string;
+  created_at: string;
+}
+
+/** The orgs the caller belongs to + the server's view of the active org. */
+export async function listOrgs(): Promise<{
+  active_org_id: string;
+  orgs: OrgSummary[];
+}> {
+  const res = await fetch(`${API_URL}/orgs`, {
+    cache: "no-store",
+    headers: await authedHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to list organizations");
+  return res.json();
+}
+
+export async function listMembers(): Promise<Member[]> {
+  const res = await fetch(`${API_URL}/members`, {
+    cache: "no-store",
+    headers: await authedHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to list members");
+  return res.json();
+}
+
+export async function setMemberRole(userId: string, role: Role): Promise<void> {
+  const res = await fetch(`${API_URL}/members/${userId}`, {
+    method: "PATCH",
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ role }),
+  });
+  if (!res.ok) throw new Error("Failed to change role");
+}
+
+export async function removeMember(userId: string): Promise<void> {
+  const res = await fetch(`${API_URL}/members/${userId}`, {
+    method: "DELETE",
+    headers: await authedHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to remove member");
+}
+
+export async function listInvites(): Promise<Invite[]> {
+  const res = await fetch(`${API_URL}/invites`, {
+    cache: "no-store",
+    headers: await authedHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to list invites");
+  return res.json();
+}
+
+export async function createInvite(email: string, role: Role): Promise<Invite> {
+  const res = await fetch(`${API_URL}/invites`, {
+    method: "POST",
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ email, role }),
+  });
+  if (!res.ok) throw new Error("Failed to create invite");
+  return res.json();
+}
+
+export async function revokeInvite(inviteId: string): Promise<void> {
+  const res = await fetch(`${API_URL}/invites/${inviteId}`, {
+    method: "DELETE",
+    headers: await authedHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to revoke invite");
+}
+
+/** Accept an invite token; returns the joined org so the client can switch to it. */
+export async function acceptInvite(
+  token: string,
+): Promise<{ org_id: string; name: string; role: Role }> {
+  const res = await fetch(`${API_URL}/invites/accept`, {
+    method: "POST",
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) throw new Error("Invite is invalid or expired");
   return res.json();
 }
 
@@ -173,7 +299,7 @@ export interface ConversationDetail extends ConversationSummaryDTO {
 export async function listConversations(): Promise<ConversationSummaryDTO[]> {
   const res = await fetch(`${API_URL}/conversations`, {
     cache: "no-store",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to list conversations");
   return res.json();
@@ -182,7 +308,7 @@ export async function listConversations(): Promise<ConversationSummaryDTO[]> {
 export async function getConversation(id: string): Promise<ConversationDetail> {
   const res = await fetch(`${API_URL}/conversations/${id}`, {
     cache: "no-store",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to load conversation");
   return res.json();
@@ -194,7 +320,7 @@ export async function renameConversation(
 ): Promise<void> {
   const res = await fetch(`${API_URL}/conversations/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ title }),
   });
   if (!res.ok) throw new Error("Failed to rename conversation");
@@ -203,7 +329,7 @@ export async function renameConversation(
 export async function deleteConversation(id: string): Promise<void> {
   const res = await fetch(`${API_URL}/conversations/${id}`, {
     method: "DELETE",
-    headers: { ...(await authHeaders()) },
+    headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to delete conversation");
 }
@@ -218,7 +344,7 @@ export async function setMessageFeedback(
 ): Promise<void> {
   const res = await fetch(`${API_URL}/conversations/${conversationId}/feedback`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ message_ordinal: messageOrdinal, rating }),
   });
   if (!res.ok) throw new Error("Failed to save feedback");
@@ -247,7 +373,7 @@ export async function refineHighlight(
 ): Promise<RefinedHighlight> {
   const res = await fetch(`${API_URL}/query/highlight`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ chunk_id: chunkId, text }),
   });
   if (!res.ok) throw new Error("Failed to refine highlight");
@@ -282,7 +408,7 @@ export async function streamQuery(
 ): Promise<void> {
   const res = await fetch(`${API_URL}/query`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: await authedHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       question,
       // Scope the query to this chat's documents. Omit entirely for legacy chats

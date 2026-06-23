@@ -6,7 +6,7 @@ from arq import ArqRedis
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 
-from app.core.auth import get_org_id
+from app.core.auth import Principal, get_org_id, get_principal
 from app.core.storage import storage
 from app.db import queries
 
@@ -104,9 +104,10 @@ async def retry_document(
 async def upload_document(
     file: UploadFile = File(...),
     collection_id: str | None = Form(default=None),
-    org_id: str = Depends(get_org_id),
+    principal: Principal = Depends(get_principal),
     arq: ArqRedis = Depends(get_arq),
 ):
+    org_id = principal.org_id
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
@@ -125,6 +126,8 @@ async def upload_document(
         filename=file.filename or "document",
         storage_path=storage_path,
         mime=file.content_type or "application/octet-stream",
+        # The uploader owns the doc (matters when it lands in a private collection).
+        owner_id=principal.user_id,
     )
 
     # Enqueue ingestion onto the ARQ worker. The worker reads the file back from

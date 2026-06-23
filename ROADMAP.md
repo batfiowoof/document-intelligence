@@ -319,9 +319,30 @@ another device lost them. Now persisted per org, mirroring the RLS pattern:
   summary panel + question chips that drop into the chat input (Source → Chat wire
   via `onAskQuestion`/`pendingQuestion`). New docs only — existing docs gain a
   summary on re-ingest (`scripts.reingest_all`).
-- **Export / share an answer** to markdown/PDF with its citations.
-- **Team management.** `org_members.role` already exists — add an invite flow, shared
-  collections, and roles (pairs with the user-scoped-vs-org-scoped note above).
+- **Export / share an answer — ✅ done (local).** A per-answer export menu in
+  `Chat.tsx` (next to the 👍/👎 controls) does **Copy as Markdown**, **Download .md**,
+  **Print / Save as PDF**, and **Share…** (Web Share when available). `app/lib/exportAnswer.ts`
+  builds the Markdown by reusing `planCitations`, so the exported `[n]`/Sources numbering
+  matches the on-screen chips (the raw `marker` is a retrieval rank, not the display
+  number); PDF is a zero-dep print path (`PrintAnswer.tsx` + a `@media print` block in
+  `globals.css`). "Share" = file/clipboard, not a hosted public link. Tests:
+  `app/lib/exportAnswer.test.ts`.
+- **Team management — ✅ done (local).** Multi-member orgs with token-based invite
+  links, roles, and private/shared collections. The signup trigger still gives each
+  user a personal org, so a user can now belong to several; the client selects the
+  active org via an `X-Org-Id` header and the backend **verifies membership before
+  setting the RLS GUC** — `app/core/auth.py` resolves a `Principal(user_id, org_id,
+  role)` (the JWT `app_metadata.org_id` demotes to a default), with `require_role` for
+  owner-only routes. `org_connection` now also sets `app.user_id` (from a request
+  ContextVar) so the refined collections policy (`0012`) gates private collections to
+  their owner; documents/chunks inherit visibility via a `_DOC_VISIBLE` EXISTS in
+  `queries.py`. SECURITY DEFINER fns (`0010`/`0011`) handle the pre-context / cross-org
+  operations (`user_role`, `list_user_orgs`, `accept_invite`). APIs: `members`,
+  `invites`, `orgs`. Frontend: Zustand `orgStore` + `X-Org-Id` header, an org switcher
+  and **Team** modal in the sidebar, a collection private/shared toggle, and the
+  `/invite/[token]` accept page. Tests: `tests/test_collection_visibility.py`,
+  `tests/test_team_management.py`. Migrations `0010`–`0012` (re-run `npx supabase db
+  reset` to apply).
 
 ### D. Production & ops *(track, not a feature — do last)*
 - **Deploy** (see step 6): Vercel (frontend) · Railway/Fly (FastAPI + ARQ worker) ·

@@ -151,3 +151,28 @@ body {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* ----- Print: isolate one answer for "Save as PDF" (see PrintAnswer.tsx) -----
+   On screen the print container is removed from layout (display:none). When the
+   browser print dialog opens, we hide the whole app via `visibility` and reveal
+   only `.print-root`, forced to a clean light document regardless of theme. */
+.print-root {
+  display: none;
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-root,
+  .print-root * {
+    visibility: visible;
+  }
+  .print-root {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: #0f172a;
+    background: #ffffff;
+  }
+}

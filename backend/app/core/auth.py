@@ -29,12 +29,16 @@ known algorithms.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import jwt
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from jwt import PyJWKClient
 
 from app.core.config import settings
+from app.db import queries
+from app.db.database import set_current_user
 
 _ASYMMETRIC_ALGS = {"ES256", "ES384", "ES512", "RS256", "RS384", "RS512"}
 
@@ -78,13 +82,80 @@ async def _decode(token: str) -> dict | None:
     return None
 
 
-async def get_org_id(authorization: str | None = Header(default=None)) -> str:
+@dataclass
+class Principal:
+    """The authenticated caller for a request: who they are, which org they're
+    acting in, and their role there. `org_id` is the *active* org (the client may
+    select one via `X-Org-Id`); it has been verified against `org_members` — it is
+    NOT trusted straight from the JWT once multi-org membership exists."""
+
+    user_id: str
+    org_id: str
+    role: str
+    email: str | None = None
+
+
+async def get_principal(
+    authorization: str | None = Header(default=None),
+    x_org_id: str | None = Header(default=None, alias="X-Org-Id"),
+) -> Principal:
+    """Resolve and verify the caller.
+
+    Flow: decode the JWT → take `sub` (user id) and `app_metadata.org_id`
+    (default org) → the active org is `X-Org-Id` if given, else the default →
+    **verify the user is a member of the active org** (the load-bearing check: the
+    client picks the org, so the server must confirm membership before trusting
+    it) → stash the user id in the request-scoped ContextVar so `org_connection`
+    sets `app.user_id`.
+
+    Dev (auth off, no token): a stable dev principal (owner of the dev org) so the
+    login-free stack and private-collection ownership still work.
+    """
+    claims = None
     if authorization:
         claims = await _decode(authorization.removeprefix("Bearer ").strip())
-        if claims:
-            org_id = (claims.get("app_metadata") or {}).get("org_id")
-            if org_id:
-                return str(org_id)
+
+    if claims:
+        user_id = claims.get("sub")
+        default_org = (claims.get("app_metadata") or {}).get("org_id")
+        active_org = x_org_id or default_org
+        if user_id and active_org:
+            role = await queries.user_role(str(user_id), str(active_org))
+            if role is None:
+                raise HTTPException(
+                    status_code=403, detail="Not a member of this organization"
+                )
+            set_current_user(str(user_id))
+            return Principal(
+                user_id=str(user_id),
+                org_id=str(active_org),
+                role=role,
+                email=claims.get("email"),
+            )
+
     if settings.auth_required:
         raise HTTPException(status_code=401, detail="Authentication required")
-    return settings.dev_org_id
+
+    set_current_user(settings.dev_user_id)
+    return Principal(
+        user_id=settings.dev_user_id, org_id=settings.dev_org_id, role="owner"
+    )
+
+
+async def get_org_id(principal: Principal = Depends(get_principal)) -> str:
+    """Backwards-compatible shim: existing endpoints depend on just the org id.
+    Routes through `get_principal`, so membership verification + the `app.user_id`
+    ContextVar are applied uniformly."""
+    return principal.org_id
+
+
+def require_role(*allowed: str):
+    """Dependency factory gating a route to the given roles (e.g. owner-only
+    member/invite management). 403 when the caller's role isn't allowed."""
+
+    async def _dep(principal: Principal = Depends(get_principal)) -> Principal:
+        if principal.role not in allowed:
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        return principal
+
+    return _dep

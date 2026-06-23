@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # When false (local dev default) an unauthenticated request resolves to
     # `dev_org_id` so the stack runs login-free.
     dev_org_id: str = "00000000-0000-0000-0000-000000000001"
+    # Stable sentinel user for login-free dev so private collections have a
+    # consistent owner (the JWT `sub` provides this when auth is on).
+    dev_user_id: str = "00000000-0000-0000-0000-0000000000d0"
     supabase_jwt_secret: str = ""
     auth_required: bool = False
 
