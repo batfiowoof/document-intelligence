@@ -45,6 +45,13 @@ interface UIState {
   cite: (c: Citation, answerSentence?: string) => Promise<void>;
   /** Open a whole document (no highlight) and jump to the Source tab. */
   openDocument: (id: string) => void;
+  /** Jump to a section from the outline: highlight its whole char range.
+   *  Unlike `cite` there is no refine step — the user asked for the section, so
+   *  narrowing it to a sentence would be wrong. */
+  openSection: (
+    documentId: string,
+    section: { char_start: number; char_end: number; page: number },
+  ) => void;
   /** Close the source viewer and return to the Chat tab. */
   closeSource: () => void;
   /** Drop the open source if it points at `id` (used after a doc is deleted). */
@@ -116,6 +123,24 @@ export const useUIStore = create<UIState>((set) => ({
       source: { documentId: id, highlight: null },
       tab: "source",
       drawerOpen: false,
+    }),
+
+  openSection: (documentId, section) =>
+    set({
+      source: {
+        documentId,
+        highlight: {
+          charStart: section.char_start,
+          charEnd: section.char_end,
+          page: section.page,
+          // Sections carry no bbox: their range spans many lines (and often
+          // pages), so the text path highlights the range and the PDF path
+          // scrolls to the section's start page.
+          bbox: null,
+          nonce: Date.now(),
+        },
+      },
+      tab: "source",
     }),
 
   closeSource: () => set({ source: null, tab: "chat" }),

@@ -65,8 +65,59 @@ class Settings(BaseSettings):
     supabase_jwt_secret: str = ""
     auth_required: bool = False
 
+    # Ingestion / chunking
+    # `flat` is the original behaviour: one window sequence over the whole
+    # document, chunks carrying only a page and a char range. `hierarchical`
+    # parses the document into a section tree first (H1>H2>H3, see
+    # app/ingestion/sections.py) and chunks each section independently, so a chunk
+    # never spans a heading and every chunk knows its chapter. Both keep
+    # `content == extracted_text[char_start:char_end]` byte-exact, so citation
+    # highlighting is identical either way. Switching strategies requires a
+    # re-ingest (`python -m scripts.reingest_all --all`) to take effect on
+    # existing documents.
+    chunk_strategy: str = "hierarchical"  # flat | hierarchical
+    # Hierarchical child size. Smaller than the flat path's 900 on purpose: a
+    # section already bounds the topic, so a tighter child embeds more sharply
+    # (a 900-char vector is a blurry average of several ideas), and the synthesis
+    # context is restored at query time by expanding to the section. Overlap is
+    # held at ~17% of size, matching the flat path.
+    chunk_size: int = 600
+    chunk_overlap: int = 100
+    # Section-tree depth cap. PDFs get noisy past three heading levels, and an H4
+    # is better treated as body text of its H3 than as its own section.
+    hierarchy_max_depth: int = 3
+    # Prepend the section breadcrumb ("file > Benefits > Leave") to the text that
+    # gets **embedded**, while storing `content` unchanged. Zero LLM cost, and it
+    # fixes the orphaned-chunk failure ("up to 12 weeks" with no signal about what
+    # is 12 weeks) that per-chunk LLM context generation also targets — at none of
+    # its ingestion cost. Toggling this changes the vector space, so it needs a
+    # full re-embed to take effect.
+    embed_breadcrumb: bool = True
+
     # Retrieval
     top_k: int = 6
+    # Candidates fetched by each retrieval arm (vector, keyword) before fusion and
+    # reranking. Wider than `top_k` because recall at this stage is cheap and
+    # unrecoverable later — a chunk not fetched here can never be cited. Anthropic's
+    # contextual-retrieval work measured top-20 beating both 10 and 5.
+    retrieval_candidates: int = 20
+    # Small-to-big: hand the LLM the *section* a retrieved chunk sits in rather
+    # than the bare chunk, so it sees the surrounding argument. The citation still
+    # points at the original chunk range, so highlights stay exactly as precise —
+    # this is the one property that separates this from textbook auto-merging
+    # retrieval, which replaces the cited node with its parent and turns every
+    # highlight into a page-sized blob. Requires `chunk_strategy=hierarchical`
+    # (chunks need a section); a no-op otherwise.
+    expand_to_section: bool = True
+    # Hard cap on one expanded passage. The ratio rule alone ("these chunks share
+    # a section, merge them") has no notion of "this section is 4000 chars and I
+    # have 6k of budget" — this is that missing cap. ~450 tokens.
+    expand_max_chars: int = 1800
+    # Ceiling on the whole context block. 8192 window - 1024 answer reserve -
+    # system prompt leaves ~6900 tokens; 6000 chars (~1500 tokens) keeps ample
+    # room for chat history, and a 7B answers 6 focused passages better than 6
+    # sprawling ones ("lost in the middle" hits small models hardest).
+    context_max_chars: int = 6000
     # Drop retrieved chunks whose cosine similarity to the question is below this
     # floor, so the LLM is never handed (and never cites) off-topic passages. If
     # nothing clears the floor the model declines instead of citing a weak chunk.

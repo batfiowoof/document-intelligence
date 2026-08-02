@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { AlertTriangle, ChevronDown, FileText, Sparkles, X } from "lucide-react";
 import { getDocument, getDocumentFileUrl, type DocumentDetail } from "@/app/lib/api";
 import { useUIStore } from "@/app/lib/stores/uiStore";
+import { Outline } from "@/app/components/Outline";
 import { Button } from "@/app/components/ui/Button";
 import { IconButton } from "@/app/components/ui/IconButton";
 import { Skeleton } from "@/app/components/ui/Skeleton";
@@ -234,6 +235,9 @@ export function DocumentViewer() {
           </IconButton>
         </div>
       </div>
+      {/* Chapter tree (migration 0013). Self-hiding when the document has no
+          sections, so flat-strategy documents look exactly as before. */}
+      <Outline documentId={doc.id} />
       {doc.summary && (
         // Re-key on highlight presence so the panel collapses when a citation is
         // being read and expands when browsing the whole doc.

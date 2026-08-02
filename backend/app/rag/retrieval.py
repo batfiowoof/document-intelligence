@@ -14,6 +14,7 @@ from typing import Any
 from app.core.config import settings
 from app.core.ollama import ollama
 from app.db import queries
+from app.rag.expand import expand_to_sections
 from app.rag.highlight import _STOPWORDS, narrow_to_sentence
 from app.rag.rerank import rerank
 
@@ -93,7 +94,12 @@ async def retrieve(
     use_rerank = settings.rerank_enabled and (
         settings.rerank_backend == "local" or settings.cohere_api_key
     )
-    fetch_k = max(settings.rerank_candidates, final_k) if use_rerank else final_k
+    # Recall at this stage is cheap and unrecoverable later — a chunk not fetched
+    # here can never be cited — so each arm fetches `retrieval_candidates` even
+    # without a reranker, and fusion/the floor narrow it back down.
+    fetch_k = max(settings.retrieval_candidates, final_k)
+    if use_rerank:
+        fetch_k = max(fetch_k, settings.rerank_candidates)
 
     vec_hits = await queries.search_chunks(
         org_id=org_id,
@@ -131,4 +137,9 @@ async def retrieve(
     # the chunk content fed to the LLM is unchanged.
     for chunk in chunks:
         narrow_to_sentence(question, chunk)
-    return chunks
+
+    # Small-to-big: attach the section-level `passage_text` the LLM will read.
+    # Deliberately after narrowing — expansion adds a *separate* field and leaves
+    # the (now tightened) citation range alone, so the highlight stays precise
+    # while the model sees the surrounding argument.
+    return await expand_to_sections(org_id, chunks)

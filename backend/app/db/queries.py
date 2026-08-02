@@ -23,6 +23,31 @@ _DOC_VISIBLE = (
     "(SELECT 1 FROM collections col WHERE col.id = d.collection_id))"
 )
 
+# Every chunk read returns the same shape, including its section (0013). The join
+# is a LEFT join on purpose: chunks written by the flat strategy — and every chunk
+# ingested before sections existed — have a NULL `section_id` and must still be
+# retrievable. A missing section degrades to "no breadcrumb", never to "no result".
+_CHUNK_COLS = (
+    "c.id, c.document_id, c.page, c.char_start, c.char_end, "
+    "c.content, c.bbox, d.filename, "
+    "c.section_id, s.path AS section_path, s.title AS section_title, "
+    "s.level AS section_level, "
+    "s.char_start AS section_char_start, s.char_end AS section_char_end"
+)
+_CHUNK_FROM = (
+    "FROM chunks c "
+    "JOIN documents d ON d.id = c.document_id "
+    "LEFT JOIN sections s ON s.id = c.section_id"
+)
+
+
+def _chunk_row(record: Any) -> dict[str, Any]:
+    """Normalize a chunk row: jsonb bbox arrives from asyncpg as a JSON string."""
+    d = dict(record)
+    if isinstance(d.get("bbox"), str):
+        d["bbox"] = json.loads(d["bbox"])
+    return d
+
 
 # ---------- Collections ----------
 async def create_collection(
@@ -556,14 +581,145 @@ async def requeue_document(org_id: str, document_id: str) -> bool:
     return row is not None
 
 
+# ---------- Sections ----------
+async def insert_sections(
+    org_id: str,
+    document_id: str,
+    sections: list[dict[str, Any]],
+) -> list[str]:
+    """Insert a document's section tree; return the new ids, ordinal-aligned.
+
+    Two passes: rows first with `parent_id` NULL, then a single UPDATE wiring the
+    parents. `build_sections` guarantees a parent precedes its children, so a
+    one-pass insert would also work — but the two-pass form makes the FK
+    independent of that ordering, which is cheap insurance for a tree derived from
+    heuristics.
+
+    The returned list is indexed by the same positions `chunk_hierarchical` stores
+    in `section_index`, which is how a chunk gets its `section_id`.
+    """
+    if not sections:
+        return []
+    ids = [uuid.uuid4() for _ in sections]
+    records = [
+        (
+            ids[i],
+            document_id,
+            org_id,
+            s["level"],
+            s["ordinal"],
+            s["title"],
+            s["path"],
+            s["page"],
+            s["char_start"],
+            s["char_end"],
+        )
+        for i, s in enumerate(sections)
+    ]
+    links = [
+        (ids[i], ids[s["parent_index"]])
+        for i, s in enumerate(sections)
+        if s.get("parent_index") is not None
+    ]
+    async with org_connection(org_id) as conn:
+        await conn.executemany(
+            """
+            INSERT INTO sections
+                (id, document_id, org_id, level, ordinal, title, path, page,
+                 char_start, char_end)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            """,
+            records,
+        )
+        if links:
+            await conn.executemany(
+                "UPDATE sections SET parent_id = $2 WHERE id = $1",
+                links,
+            )
+    return [str(i) for i in ids]
+
+
+async def delete_sections(org_id: str, document_id: str) -> None:
+    """Remove a document's sections so a re-ingest replaces rather than appends.
+
+    Must run *after* `delete_chunks`: `chunks.section_id` is ON DELETE SET NULL, so
+    deleting sections first would leave the old chunks orphaned rather than gone.
+    """
+    async with org_connection(org_id) as conn:
+        await conn.execute(
+            "DELETE FROM sections WHERE document_id = $1",
+            document_id,
+        )
+
+
+async def list_sections(org_id: str, document_id: str) -> list[dict[str, Any]]:
+    """A document's sections in document order (parents before children).
+
+    Backs the outline API; the nesting is rebuilt client-side from `parent_id`.
+    """
+    async with org_connection(org_id) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT s.id, s.parent_id, s.level, s.ordinal, s.title, s.path,
+                   s.page, s.char_start, s.char_end
+            FROM sections s
+            JOIN documents d ON d.id = s.document_id
+            WHERE s.org_id = $1 AND s.document_id = $2 AND """
+            + _DOC_VISIBLE
+            + """
+            ORDER BY s.ordinal
+            """,
+            org_id,
+            document_id,
+        )
+    return [dict(r) for r in rows]
+
+
+async def get_extracted_texts(
+    org_id: str, document_ids: list[str]
+) -> dict[str, str]:
+    """`documents.extracted_text` for the given documents, keyed by id.
+
+    Used by the query-time section expansion: the "parent" passage handed to the
+    LLM is a *slice of this text*, so there is no parent table and no duplicate
+    embeddings — the full document already lives in Postgres next to the vectors.
+    """
+    if not document_ids:
+        return {}
+    async with org_connection(org_id) as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT d.id, d.extracted_text
+            FROM documents d
+            WHERE d.org_id = $1 AND d.id = ANY($2::uuid[]) AND {_DOC_VISIBLE}
+            """,
+            org_id,
+            document_ids,
+        )
+    return {str(r["id"]): r["extracted_text"] or "" for r in rows}
+
+
 # ---------- Chunks ----------
 async def insert_chunks(
     org_id: str,
     document_id: str,
     chunks: list[dict[str, Any]],
     embeddings: list[list[float]],
+    section_ids: list[str] | None = None,
 ) -> None:
-    """Bulk insert chunks with their embeddings."""
+    """Bulk insert chunks with their embeddings.
+
+    `section_ids` maps a chunk's `section_index` (positional, produced by
+    `chunk_hierarchical`) to the id of the row `insert_sections` created. Omitted
+    for the flat strategy, where `section_id` stays NULL.
+    """
+
+    def section_for(c: dict[str, Any]) -> str | None:
+        idx = c.get("section_index")
+        if section_ids is None or idx is None or idx >= len(section_ids):
+            return None
+        return section_ids[idx]
+
     records = [
         (
             uuid.uuid4(),
@@ -577,6 +733,7 @@ async def insert_chunks(
             np.array(emb, dtype=np.float32),
             # bbox highlight rects (PDFs); NULL for docx/txt / no geometry.
             json.dumps(c["bbox"]) if c.get("bbox") else None,
+            section_for(c),
         )
         for c, emb in zip(chunks, embeddings)
     ]
@@ -584,8 +741,9 @@ async def insert_chunks(
         await conn.executemany(
             """
             INSERT INTO chunks
-                (id, document_id, org_id, ordinal, page, char_start, char_end, content, embedding, bbox)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+                (id, document_id, org_id, ordinal, page, char_start, char_end,
+                 content, embedding, bbox, section_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
             """,
             records,
         )
@@ -619,11 +777,8 @@ async def search_chunks(
         if document_ids is not None:
             rows = await conn.fetch(
                 f"""
-                SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-                       c.content, c.bbox, d.filename,
-                       1 - (c.embedding <=> $2) AS score
-                FROM chunks c
-                JOIN documents d ON d.id = c.document_id
+                SELECT {_CHUNK_COLS}, 1 - (c.embedding <=> $2) AS score
+                {_CHUNK_FROM}
                 WHERE c.org_id = $1 AND c.document_id = ANY($4::uuid[]) AND {_DOC_VISIBLE}
                 ORDER BY c.embedding <=> $2
                 LIMIT $3
@@ -636,11 +791,8 @@ async def search_chunks(
         elif collection_id:
             rows = await conn.fetch(
                 f"""
-                SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-                       c.content, c.bbox, d.filename,
-                       1 - (c.embedding <=> $2) AS score
-                FROM chunks c
-                JOIN documents d ON d.id = c.document_id
+                SELECT {_CHUNK_COLS}, 1 - (c.embedding <=> $2) AS score
+                {_CHUNK_FROM}
                 WHERE c.org_id = $1 AND d.collection_id = $4 AND {_DOC_VISIBLE}
                 ORDER BY c.embedding <=> $2
                 LIMIT $3
@@ -653,11 +805,8 @@ async def search_chunks(
         else:
             rows = await conn.fetch(
                 f"""
-                SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-                       c.content, c.bbox, d.filename,
-                       1 - (c.embedding <=> $2) AS score
-                FROM chunks c
-                JOIN documents d ON d.id = c.document_id
+                SELECT {_CHUNK_COLS}, 1 - (c.embedding <=> $2) AS score
+                {_CHUNK_FROM}
                 WHERE c.org_id = $1 AND {_DOC_VISIBLE}
                 ORDER BY c.embedding <=> $2
                 LIMIT $3
@@ -666,14 +815,7 @@ async def search_chunks(
                 vec,
                 top_k,
             )
-    results = []
-    for r in rows:
-        d = dict(r)
-        # bbox is jsonb; asyncpg returns it as a JSON string (or None).
-        if isinstance(d.get("bbox"), str):
-            d["bbox"] = json.loads(d["bbox"])
-        results.append(d)
-    return results
+    return [_chunk_row(r) for r in rows]
 
 
 async def search_chunks_keyword(
@@ -707,11 +849,8 @@ async def search_chunks_keyword(
         scope = f"AND d.collection_id = ${len(params)}"
     params.append(top_k)
     sql = f"""
-        SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-               c.content, c.bbox, d.filename,
-               ts_rank(c.content_tsv, q) AS score
-        FROM chunks c
-        JOIN documents d ON d.id = c.document_id,
+        SELECT {_CHUNK_COLS}, ts_rank(c.content_tsv, q) AS score
+        {_CHUNK_FROM},
              to_tsquery('simple', $2) AS q
         WHERE c.org_id = $1 {scope} AND {_DOC_VISIBLE} AND c.content_tsv @@ q
         ORDER BY score DESC
@@ -719,14 +858,7 @@ async def search_chunks_keyword(
     """
     async with org_connection(org_id) as conn:
         rows = await conn.fetch(sql, *params)
-    results = []
-    for r in rows:
-        d = dict(r)
-        # bbox is jsonb; asyncpg returns it as a JSON string (or None).
-        if isinstance(d.get("bbox"), str):
-            d["bbox"] = json.loads(d["bbox"])
-        results.append(d)
-    return results
+    return [_chunk_row(r) for r in rows]
 
 
 async def get_chunk(org_id: str, chunk_id: str) -> dict[str, Any] | None:
@@ -735,19 +867,11 @@ async def get_chunk(org_id: str, chunk_id: str) -> dict[str, Any] | None:
     async with org_connection(org_id) as conn:
         row = await conn.fetchrow(
             f"""
-            SELECT c.id, c.document_id, c.page, c.char_start, c.char_end,
-                   c.content, c.bbox, d.filename
-            FROM chunks c
-            JOIN documents d ON d.id = c.document_id
+            SELECT {_CHUNK_COLS}
+            {_CHUNK_FROM}
             WHERE c.org_id = $1 AND c.id = $2 AND {_DOC_VISIBLE}
             """,
             org_id,
             chunk_id,
         )
-    if not row:
-        return None
-    d = dict(row)
-    # bbox is jsonb; asyncpg returns it as a JSON string (or None).
-    if isinstance(d.get("bbox"), str):
-        d["bbox"] = json.loads(d["bbox"])
-    return d
+    return _chunk_row(row) if row else None

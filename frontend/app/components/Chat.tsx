@@ -74,15 +74,29 @@ function AnswerText({
           const info = rendered.get(i);
           if (!info) return null;
           const { citation, display, claim } = info;
+          // The chapter breadcrumb, when the source document has a section tree.
+          // Shown on hover and to screen readers — it answers "which policy is
+          // this?", which a filename and page number alone can't.
+          const crumb = citation.section_path ?? null;
           return (
             <button
               key={i}
               onClick={() => onCite(citation, claim)}
-              aria-label={t("citationAria", {
-                marker: display,
-                filename: citation.filename,
-                page: citation.page,
-              })}
+              title={crumb ?? undefined}
+              aria-label={
+                crumb
+                  ? t("citationAriaSection", {
+                      marker: display,
+                      filename: citation.filename,
+                      page: citation.page,
+                      section: crumb,
+                    })
+                  : t("citationAria", {
+                      marker: display,
+                      filename: citation.filename,
+                      page: citation.page,
+                    })
+              }
               className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-citation px-1.5 align-[0.05em] text-xs font-semibold text-citation-foreground transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {display}
@@ -95,6 +109,71 @@ function AnswerText({
         return <Fragment key={i}>{renderInline(part, i)}</Fragment>;
       })}
     </>
+  );
+}
+
+/**
+ * Compact source list under a finished answer: which document and — when the
+ * document has a chapter tree — which section each citation came from.
+ *
+ * This is what makes a multi-department answer legible: "Expenses › Travel" from
+ * the Finance handbook reads very differently from the same sentence in HR's.
+ * Reuses `planCitations` so the numbers here always match the inline chips
+ * (including re-routing and the relevance gate); deduped by display number.
+ */
+function AnswerSources({
+  text,
+  citations,
+  onCite,
+}: {
+  text: string;
+  citations: Citation[];
+  onCite: (c: Citation, answerSentence?: string) => void;
+}) {
+  const t = useTranslations("chat");
+  const { rendered } = planCitations(text, citations);
+
+  const seen = new Set<number>();
+  const rows: { display: number; citation: Citation; claim: string }[] = [];
+  for (const info of rendered.values()) {
+    if (seen.has(info.display)) continue;
+    seen.add(info.display);
+    rows.push(info);
+  }
+  if (rows.length === 0) return null;
+  rows.sort((a, b) => a.display - b.display);
+
+  return (
+    <div className="mt-2 border-t border-border pt-2">
+      <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        {t("sourcesTitle")}
+      </p>
+      <ul className="space-y-0.5">
+        {rows.map(({ display, citation, claim }) => (
+          <li key={display}>
+            <button
+              type="button"
+              onClick={() => onCite(citation, claim)}
+              className="flex w-full items-baseline gap-1.5 rounded px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <span className="shrink-0 font-semibold text-citation-foreground">
+                [{display}]
+              </span>
+              <span className="min-w-0 flex-1">
+                {/* Breadcrumb when the document has sections, filename otherwise —
+                    the path already begins with the filename, so never both. */}
+                <span className="break-words">
+                  {citation.section_path ?? citation.filename}
+                </span>
+                <span className="ml-1 whitespace-nowrap opacity-70">
+                  · {t("sourcePage", { page: citation.page })}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -805,6 +884,15 @@ export function Chat() {
                   />
                   {t("thinking")}
                 </span>
+              )}
+              {/* Where the answer came from. Rendered only once streaming has
+                  finished, so the list doesn't churn as markers arrive. */}
+              {m.content && !m.error && !(isLast && busy) && (
+                <AnswerSources
+                  text={m.content}
+                  citations={m.citations ?? []}
+                  onCite={onCite}
+                />
               )}
               {/* Rate / export a completed, persisted answer. Hidden while it's
                   still streaming and for errored/unsaved turns. */}

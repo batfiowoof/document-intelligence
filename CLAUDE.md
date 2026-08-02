@@ -16,11 +16,12 @@ backend/app/worker.py   ARQ ingestion worker (Redis-backed; replaced BackgroundT
 
 Data flow:
 `upload → store + documents row (pending) → enqueue ARQ ingest job (Redis) →
-worker: parse → chunk (char offsets + page) → embed (bge-m3) → chunks rows →
+worker: parse → detect headings → build section tree → chunk per section (char
+offsets + page) → embed breadcrumb+text (bge-m3) → sections + chunks rows →
 status=ready`
-`query → embed question → pgvector top-k (org-scoped) → numbered context →
-qwen2.5 streams prose with [n] markers → SSE → frontend resolves [n] to stored
-chunk metadata → highlight`
+`query → embed question → pgvector top-k (org-scoped) → expand each hit to its
+section → numbered context → qwen2.5 streams prose with [n] markers → SSE →
+frontend resolves [n] to stored chunk metadata → highlight`
 
 ## Citation mechanism (load-bearing — do not "improve" into structured output)
 
@@ -36,6 +37,40 @@ Why: a local 7–14B model hallucinates offsets, and JSON-schema structured outp
 can't be parsed until complete — which breaks token streaming. Inline markers
 stream as plain text and degrade gracefully. This is a deliberate deviation from
 the original "structured output for citations" spec.
+
+## Hierarchical chunking (also load-bearing — read `docs/hierarchical-rag.md`)
+
+Documents are parsed into a **section tree** (H1>H2>H3, depth ≤ 3) before
+chunking; each chunk belongs to one section and inherits its parents' breadcrumb.
+`CHUNK_STRATEGY=flat|hierarchical` selects the strategy; `flat` is the original
+single-window-list behaviour and stays supported (`chunks.section_id` is
+nullable, and every chunk read `LEFT JOIN`s sections).
+
+Three rules that must not be "simplified" away:
+
+1. **The breadcrumb goes into the embedded text only, never into
+   `chunks.content`.** `chunk_hierarchical` emits a separate `embed_text` field
+   for this. Writing the prefix into `content` would break
+   `content == extracted_text[char_start:char_end]` and shift every stored
+   citation offset.
+2. **Query-time section expansion (`app/rag/expand.py`) never mutates
+   `char_start`/`char_end`/`page`/`bbox`.** It adds a `passage_text` field — what
+   the LLM reads — and leaves the citation pointing at the precise child range.
+   This is the deliberate deviation from parent-document/auto-merging retrieval,
+   which returns the *parent* as the cited node and would turn every highlight
+   into a page-sized blob. Asserted in `tests/test_expand.py`.
+3. **Expansion is capped** (`EXPAND_MAX_CHARS` per passage, `CONTEXT_MAX_CHARS`
+   total). The usual ratio-only merge rule has no absolute cap, which is how
+   merging cascades into handing a 7B an entire chapter.
+
+Heading detection degrades by source: markdown ATX and docx styles are exact, a
+PDF outline (`get_toc()`) is near-exact, and the PDF font-size heuristic is the
+only guess — deliberately conservative, because a wrong breadcrumb gets embedded
+and is worse than none. A document with no detectable headings gets a single
+synthetic root section, so no downstream code has a "flat document" branch.
+
+Changing `CHUNK_STRATEGY` or `EMBED_BREADCRUMB` requires
+`python -m scripts.reingest_all --all` to affect existing documents.
 
 ## Conventions
 
@@ -246,6 +281,13 @@ docker compose -f docker-compose.yml -f docker-compose.auth.yml up --build
 
 - `backend/app/core/ollama.py` — Ollama embed + streaming chat client
 - `backend/app/ingestion/{parser,chunker,pipeline}.py` — parse→chunk→embed
+- `backend/app/ingestion/headings.py` — heading detection (TOC / styles / ATX / fonts)
+- `backend/app/ingestion/sections.py` — headings → nested parent/child section tree
+- `backend/app/rag/expand.py` — small-to-big: expand a hit to its section, capped
+- `supabase/migrations/0013_hierarchical_sections.sql` — `sections` + `chunks.section_id`
+- `frontend/app/components/Outline.tsx` — document chapter tree in the viewer
+- `backend/scripts/seed_demo.py` — 4-department demo corpus (`scripts/demo_corpus.py`)
+- `docs/hierarchical-rag.md` — how the hierarchy works + `docs/diagrams/*.excalidraw`
 - `backend/app/worker.py` — ARQ `WorkerSettings` + `ingest` task (Redis queue)
 - `backend/app/core/storage.py` — pluggable object storage (local disk | Supabase)
 - `backend/app/core/auth.py` — org_id from JWT `app_metadata` (mandatory if `AUTH_REQUIRED`)

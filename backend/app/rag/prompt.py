@@ -29,6 +29,9 @@ SYSTEM_PROMPT = (
     "- Use ONLY the passage numbers given to you. Never invent numbers.\n"
     "- Do not quote character positions, page numbers, or filenames — just the [n] "
     "markers.\n"
+    "- A passage may start with its section breadcrumb in parentheses (e.g. "
+    "'(Handbook › Benefits › Leave)'). Use it to understand where the passage "
+    "comes from; never quote or mention it in your answer.\n"
     "- If the passages do not contain the answer, say you don't have enough "
     "information in the provided documents. Do not use outside knowledge."
 )
@@ -85,9 +88,15 @@ def build_messages(
     chunks: list[dict[str, Any]],
     history: list[dict[str, str]] | None = None,
 ) -> list[dict[str, str]]:
+    # `passage_text` is the section-expanded text from app/rag/expand.py; it falls
+    # back to the bare chunk for the flat strategy and pre-section documents. The
+    # breadcrumb tells the model *where* the passage sits, which is what lets it
+    # tell two similarly-worded policies from different chapters apart.
     context_lines = []
     for i, c in enumerate(chunks, start=1):
-        context_lines.append(f"[{i}] {c['content']}")
+        body = c.get("passage_text") or c["content"]
+        crumb = c.get("section_path")
+        context_lines.append(f"[{i}] ({crumb})\n{body}" if crumb else f"[{i}] {body}")
     context = "\n\n".join(context_lines)
     user = (
         f"Context passages:\n\n{context}\n\n"

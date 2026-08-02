@@ -55,6 +55,14 @@ def _citation(marker: int, c: dict) -> dict:
         "content": c["content"],
         # Highlight rects for the rendered PDF; null for docx/txt / legacy chunks.
         "bbox": c.get("bbox"),
+        # Where in the document's chapter tree this passage sits (migration 0013).
+        # Null for flat-strategy and pre-0013 chunks — the UI just omits the
+        # breadcrumb then. Note these describe the *chunk*, not the expanded
+        # passage the LLM read: char_start/char_end above still bound the precise
+        # cited range, which is what the highlight uses.
+        "section_id": str(c["section_id"]) if c.get("section_id") else None,
+        "section_path": c.get("section_path"),
+        "section_title": c.get("section_title"),
     }
 
 

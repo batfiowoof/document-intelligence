@@ -10,8 +10,9 @@ asserts the load-bearing invariants that citation highlighting depends on:
 """
 from __future__ import annotations
 
-from app.ingestion.chunker import CHUNK_SIZE, chunk_document
-from app.ingestion.parser import ParsedDocument
+from app.ingestion.chunker import CHUNK_SIZE, chunk_document, chunk_hierarchical
+from app.ingestion.parser import ParsedDocument, parse_document
+from app.ingestion.sections import build_sections
 
 
 def _doc(text: str) -> ParsedDocument:
@@ -178,3 +179,106 @@ def test_empty_atomic_is_a_no_op():
     assert plain == same
     for prev, cur in zip(same, same[1:]):
         assert cur["char_start"] < prev["char_end"]  # overlap preserved
+
+
+# --- hierarchical strategy ---------------------------------------------------
+#
+# Same invariants as above (they're what citation highlighting rests on), plus:
+# a chunk never spans a heading, every chunk names its section, and the
+# breadcrumb lives only in `embed_text`.
+
+
+_MD = (
+    "# Employee Handbook\n\n"
+    "Welcome to the handbook, the single source of truth for policy.\n\n"
+    "## Benefits\n\n"
+    + "Benefits are reviewed annually by the People team. " * 12
+    + "\n\n### Parental Leave\n\n"
+    + "Eligible employees may take up to twelve weeks of paid leave. " * 12
+    + "\n\n### Pension\n\n"
+    "The company matches contributions up to five percent of base salary.\n\n"
+    "## Expenses\n\n"
+    "Expense claims are submitted through the finance portal.\n"
+)
+
+
+def _hier(text: str = _MD, filename: str = "handbook.md"):
+    parsed = parse_document(text.encode(), "", filename)
+    sections = build_sections(parsed, filename)
+    return parsed, sections, chunk_hierarchical(parsed, sections, filename)
+
+
+def test_hierarchical_preserves_the_offset_invariant():
+    """The property the whole citation mechanism rests on, restated for the
+    hierarchical path: stored content is byte-identical to the source slice."""
+    parsed, _sections, chunks = _hier()
+    assert chunks
+    for c in chunks:
+        assert c["content"] == parsed.text[c["char_start"] : c["char_end"]]
+        assert c["content"] == c["content"].strip()
+
+
+def test_hierarchical_never_starts_a_chunk_mid_word():
+    parsed, _sections, chunks = _hier()
+    for c in chunks:
+        cs = c["char_start"]
+        assert cs == 0 or parsed.text[cs - 1].isspace()
+
+
+def test_no_chunk_spans_a_section_boundary():
+    """The point of chunking per section: a chunk lies wholly inside the section
+    it is attributed to, so its breadcrumb is never a half-truth."""
+    _parsed, sections, chunks = _hier()
+    for c in chunks:
+        sec = sections[c["section_index"]]
+        assert sec["char_start"] <= c["char_start"]
+        assert c["char_end"] <= sec["char_end"]
+
+
+def test_every_chunk_has_a_section_and_ordinals_are_contiguous():
+    _parsed, sections, chunks = _hier()
+    assert [c["ordinal"] for c in chunks] == list(range(len(chunks)))
+    for c in chunks:
+        assert 0 <= c["section_index"] < len(sections)
+
+
+def test_chunks_attach_to_the_deepest_section_not_an_ancestor():
+    _parsed, sections, chunks = _hier()
+    leave = next(c for c in chunks if "twelve weeks" in c["content"])
+    path = sections[leave["section_index"]]["path"]
+    assert path.endswith("Parental Leave")
+
+
+def test_embed_text_carries_the_breadcrumb_but_content_does_not():
+    """The breadcrumb must reach the *vector* and nothing else — putting it in
+    `content` would shift every citation offset."""
+    parsed, sections, chunks = _hier()
+    leave = next(c for c in chunks if "twelve weeks" in c["content"])
+    crumb = sections[leave["section_index"]]["path"]
+    assert leave["embed_text"].startswith(crumb)
+    assert leave["content"] in leave["embed_text"]
+    assert crumb not in leave["content"]
+    # And the invariant still holds for the chunk that got a prefix.
+    assert leave["content"] == parsed.text[leave["char_start"] : leave["char_end"]]
+
+
+def test_parent_lead_in_text_is_chunked_once_and_only_once():
+    """A chapter's intro paragraph belongs to the chapter; its subsections' text
+    belongs to them. No text may be chunked twice or dropped."""
+    parsed, sections, chunks = _hier()
+    covered = [(c["char_start"], c["char_end"]) for c in chunks]
+    covered.sort()
+    for (_a1, b1), (a2, _b2) in zip(covered, covered[1:]):
+        # Ranges may abut or overlap within a section (windowing overlap), but a
+        # later chunk never starts before the previous one did.
+        assert a2 >= _a1
+    welcome = [c for c in chunks if "single source of truth" in c["content"]]
+    assert len(welcome) == 1
+    assert sections[welcome[0]["section_index"]]["title"] == "Employee Handbook"
+
+
+def test_hierarchical_falls_back_to_one_root_section_without_headings():
+    parsed, sections, chunks = _hier("Plain prose with no headings at all.", "n.txt")
+    assert len(sections) == 1
+    assert all(c["section_index"] == 0 for c in chunks)
+    assert chunks[0]["content"] == parsed.text

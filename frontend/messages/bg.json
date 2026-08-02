@@ -90,6 +90,9 @@
     "couldntGetAnswer": "Не успях да получа отговор.",
     "retry": "Опитай отново",
     "citationAria": "Източник {marker}: {filename}, страница {page}. Натисни, за да видиш пасажа.",
+    "citationAriaSection": "Източник {marker}: {section}, страница {page}. Натисни, за да видиш пасажа.",
+    "sourcesTitle": "Източници",
+    "sourcePage": "стр. {page}",
     "errorToast": "Не успях да получа отговор. Работи ли бекендът?",
     "feedbackGood": "Добър отговор",
     "feedbackBad": "Лош отговор",
@@ -129,6 +132,11 @@
     "closeSource": "Затвори източника",
     "noText": "Все още няма извлечен текст за този документ.",
     "summaryTitle": "Резюме и предложени въпроси"
+  },
+  "outline": {
+    "title": "Съдържание",
+    "expand": "Разгъни {title}",
+    "collapse": "Сгъни {title}"
   },
   "auth": {
     "notConfiguredTitle": "Удостоверяването е включено, но не е конфигурирано",

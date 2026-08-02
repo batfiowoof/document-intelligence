@@ -22,6 +22,17 @@ from typing import Any
 import fitz  # pymupdf
 from docx import Document as DocxDocument
 
+from app.ingestion.headings import (
+    Heading,
+    docx_heading_level,
+    headings_from_markdown,
+    headings_from_pdf_fonts,
+    headings_from_pdf_toc,
+)
+
+# PyMuPDF span flag bits: 0 superscript, 1 italic, 2 serifed, 3 monospaced, 4 bold.
+_FLAG_BOLD = 1 << 4
+
 
 @dataclass
 class SpanBox:
@@ -36,6 +47,11 @@ class SpanBox:
     # query-time narrowing (app/rag/highlight.py) skips table chunks and keeps the
     # whole-table highlight.
     is_table: bool = False
+    # Font size/weight, used only by the heading fallback in headings.py when a PDF
+    # carries no outline. Already present in PyMuPDF's span dict — previously
+    # discarded. Defaults keep every non-PDF parser's SpanBox construction valid.
+    size: float = 0.0
+    bold: bool = False
 
 
 @dataclass
@@ -51,6 +67,10 @@ class ParsedDocument:
     # chunk boundary) even past CHUNK_SIZE — e.g. a serialized table, so its rows
     # aren't cut apart. Empty for everything else (chunking is then unchanged).
     atomic_ranges: list[tuple[int, int]] = field(default_factory=list)
+    # Detected headings in document order (see headings.py). Empty means "no
+    # structure found" — app/ingestion/sections.py then produces a single synthetic
+    # root section, so downstream code never special-cases a flat document.
+    headings: list[Heading] = field(default_factory=list)
 
     @property
     def page_count(self) -> int:
@@ -154,6 +174,8 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
                             char_end=cursor,
                             page=i,
                             bbox=tuple(span["bbox"]),
+                            size=float(span.get("size", 0.0)),
+                            bold=bool(int(span.get("flags", 0)) & _FLAG_BOLD),
                         )
                     )
                 # newline between lines (not part of any span)
@@ -164,13 +186,26 @@ def _parse_pdf(data: bytes) -> ParsedDocument:
             cursor += 1
         page_spans.append((i, page_start, cursor))
 
+    text = "".join(parts)
+    # The PDF's own outline is exact structure; only fall back to the font
+    # heuristic when there isn't one (or it yields nothing usable), since a wrong
+    # heading is worse than none — see headings.py.
+    try:
+        toc = doc.get_toc()
+    except Exception:
+        toc = []
+    headings = headings_from_pdf_toc(toc, text, page_spans) if toc else []
+    if not headings:
+        headings = headings_from_pdf_fonts(spans, text)
+
     doc.close()
     return ParsedDocument(
-        text="".join(parts),
+        text=text,
         page_spans=page_spans,
         spans=spans,
         page_dims=page_dims,
         atomic_ranges=atomic_ranges,
+        headings=headings,
     )
 
 
@@ -178,8 +213,35 @@ def _parse_docx(data: bytes) -> ParsedDocument:
     import io
 
     doc = DocxDocument(io.BytesIO(data))
-    text = "\n".join(p.text for p in doc.paragraphs)
-    return ParsedDocument(text=text, page_spans=[(1, 0, len(text))])
+    # Accumulated with a running cursor rather than "\n".join(...) so each
+    # paragraph's char range is known and a Heading style can be turned into a
+    # real offset. The emitted text is byte-identical to the join.
+    parts: list[str] = []
+    headings: list[Heading] = []
+    cursor = 0
+    for i, para in enumerate(doc.paragraphs):
+        if i:
+            parts.append("\n")
+            cursor += 1
+        txt = para.text
+        start = cursor
+        parts.append(txt)
+        cursor += len(txt)
+        level = docx_heading_level(getattr(para, "style", None))
+        if level and txt.strip():
+            headings.append(
+                Heading(
+                    char_start=start,
+                    char_end=cursor,
+                    level=level,
+                    title=txt.strip(),
+                    page=1,
+                )
+            )
+    text = "".join(parts)
+    return ParsedDocument(
+        text=text, page_spans=[(1, 0, len(text))], headings=headings
+    )
 
 
 def _parse_txt(data: bytes) -> ParsedDocument:
@@ -192,16 +254,37 @@ def _single_page(text: str) -> ParsedDocument:
     return ParsedDocument(text=text, page_spans=[(1, 0, len(text))])
 
 
-def _pages_to_doc(pages: list[str]) -> ParsedDocument:
+def _pages_to_doc(
+    pages: list[str], title_from_first_line: bool = False
+) -> ParsedDocument:
     """Join per-"page" text blocks (slides, sheets) into one buffer, tiling
     `page_spans` contiguously over `[0, len(text))` so `page_for_offset` and the
     chunker stay exact. Blank pages still get a (zero-width) span so page numbers
-    line up. No bboxes — these ride the text-highlight path."""
+    line up. No bboxes — these ride the text-highlight path.
+
+    `title_from_first_line` emits one level-1 heading per page from that page's
+    first line. Slides and sheets are inherently one-section-per-page, and both
+    callers already put the title there (a slide's title box, `# {sheet name}`),
+    so this is exact structure rather than a guess."""
     parts: list[str] = []
     page_spans: list[tuple[int, int, int]] = []
+    headings: list[Heading] = []
     cursor = 0
     for i, block in enumerate(pages, start=1):
         start = cursor
+        if title_from_first_line:
+            first = block.split("\n", 1)[0]
+            title = first.lstrip("#").strip()
+            if title:
+                headings.append(
+                    Heading(
+                        char_start=start,
+                        char_end=start + len(first),
+                        level=1,
+                        title=title,
+                        page=i,
+                    )
+                )
         parts.append(block)
         cursor += len(block)
         # Separator between pages, folded into this page's span so the spans
@@ -212,13 +295,18 @@ def _pages_to_doc(pages: list[str]) -> ParsedDocument:
         page_spans.append((i, start, cursor))
     if not page_spans:
         page_spans = [(1, 0, 0)]
-    return ParsedDocument(text="".join(parts), page_spans=page_spans)
+    return ParsedDocument(
+        text="".join(parts), page_spans=page_spans, headings=headings
+    )
 
 
 def _parse_md(data: bytes) -> ParsedDocument:
     # Markdown is stored as raw UTF-8 so char offsets map 1:1 to the rendered
-    # text-highlight view — do not strip syntax.
-    return _parse_txt(data)
+    # text-highlight view — do not strip syntax. That also makes the ATX headings
+    # exact structure at zero cost.
+    doc = _parse_txt(data)
+    doc.headings = headings_from_markdown(doc.text, doc.page_for_offset)
+    return doc
 
 
 def _parse_html(data: bytes) -> ParsedDocument:
@@ -250,7 +338,7 @@ def _parse_pptx(data: bytes) -> ParsedDocument:
                     if line.strip():
                         lines.append(line)
         pages.append("\n".join(lines))
-    return _pages_to_doc(pages)
+    return _pages_to_doc(pages, title_from_first_line=True)
 
 
 def _rows_to_markdown(rows: list[list[str]]) -> str:
@@ -297,7 +385,7 @@ def _parse_xlsx(data: bytes) -> ParsedDocument:
         table = _rows_to_markdown(rows)
         pages.append(f"# {ws.title}\n\n{table}" if table else f"# {ws.title}")
     wb.close()
-    return _pages_to_doc(pages)
+    return _pages_to_doc(pages, title_from_first_line=True)
 
 
 def parse_document(data: bytes, mime: str, filename: str) -> ParsedDocument:

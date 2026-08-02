@@ -96,3 +96,22 @@ class Citation(BaseModel):
     snippet: str
     content: str
     bbox: list[dict[str, Any]] | None = None
+    # Chapter-tree position (migration 0013). Nullable so citations persisted
+    # before sections existed still deserialize, and so the flat chunk strategy
+    # (which produces no sections) stays valid.
+    section_id: str | None = None
+    section_path: str | None = None
+    section_title: str | None = None
+
+
+class SectionNode(BaseModel):
+    """One node of a document's outline; `children` nests the tree."""
+
+    id: str
+    title: str
+    path: str
+    level: int
+    page: int
+    char_start: int
+    char_end: int
+    children: list["SectionNode"] = []

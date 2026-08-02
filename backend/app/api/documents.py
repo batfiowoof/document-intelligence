@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from app.core.auth import Principal, get_org_id, get_principal
 from app.core.storage import storage
 from app.db import queries
+from app.schemas.models import SectionNode
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -32,6 +33,48 @@ async def get_document(document_id: str, org_id: str = Depends(get_org_id)):
     # GET /documents/{id}/file, so don't expose it.
     doc.pop("storage_path", None)
     return doc
+
+
+@router.get("/{document_id}/outline", response_model=list[SectionNode])
+async def get_document_outline(
+    document_id: str, org_id: str = Depends(get_org_id)
+) -> list[SectionNode]:
+    """The document's chapter tree (migration 0013), nested for direct rendering.
+
+    Empty for documents ingested with the flat strategy or before sections
+    existed — the viewer simply shows no outline then. The synthetic level-0 root
+    is unwrapped: its children become the top level, since the UI already shows
+    the filename in its own header.
+    """
+    rows = await queries.list_sections(org_id, document_id)
+    if not rows:
+        return []
+
+    nodes: dict[str, SectionNode] = {}
+    order: list[tuple[str | None, str]] = []  # (parent_id, id), document order
+    for r in rows:
+        sid = str(r["id"])
+        nodes[sid] = SectionNode(
+            id=sid,
+            title=r["title"],
+            path=r["path"],
+            level=r["level"],
+            page=r["page"],
+            char_start=r["char_start"],
+            char_end=r["char_end"],
+            children=[],
+        )
+        order.append((str(r["parent_id"]) if r["parent_id"] else None, sid))
+
+    roots: list[SectionNode] = []
+    for parent_id, sid in order:
+        parent = nodes.get(parent_id) if parent_id else None
+        (parent.children if parent else roots).append(nodes[sid])
+
+    # Drop the synthetic root wrapper (level 0, titled with the filename).
+    if len(roots) == 1 and roots[0].level == 0:
+        return roots[0].children
+    return roots
 
 
 @router.get("/{document_id}/file")

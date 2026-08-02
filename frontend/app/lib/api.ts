@@ -63,6 +63,27 @@ export interface Citation {
   content?: string;
   /** Highlight rects over the rendered PDF; null for docx/txt / legacy chunks. */
   bbox: BBoxRect[] | null;
+  /** Where this passage sits in the document's chapter tree, e.g.
+   *  "Handbook › Benefits › Leave". Null/absent for documents chunked with the
+   *  flat strategy and for citations persisted before sections existed — the UI
+   *  simply omits the breadcrumb then. Note this describes the chunk, not the
+   *  expanded passage the model read: char_start/char_end still bound the exact
+   *  cited range, so the highlight is unaffected. */
+  section_path?: string | null;
+  section_title?: string | null;
+  section_id?: string | null;
+}
+
+/** One node of a document's outline. `children` nests the chapter tree. */
+export interface SectionNode {
+  id: string;
+  title: string;
+  path: string;
+  level: number;
+  page: number;
+  char_start: number;
+  char_end: number;
+  children: SectionNode[];
 }
 
 export async function listDocuments(): Promise<DocumentItem[]> {
@@ -80,6 +101,20 @@ export async function getDocument(id: string): Promise<DocumentDetail> {
     headers: await authedHeaders(),
   });
   if (!res.ok) throw new Error("Failed to load document");
+  return res.json();
+}
+
+/**
+ * The document's chapter tree, already nested. Empty for documents ingested with
+ * the flat chunk strategy or before sections existed — callers render no outline
+ * in that case rather than treating it as an error.
+ */
+export async function getDocumentOutline(id: string): Promise<SectionNode[]> {
+  const res = await fetch(`${API_URL}/documents/${id}/outline`, {
+    cache: "no-store",
+    headers: await authedHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to load document outline");
   return res.json();
 }
 
